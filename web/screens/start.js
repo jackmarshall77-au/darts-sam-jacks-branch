@@ -257,7 +257,7 @@ export function startMatch(act, play, order) {
   if (pickedHuman != null) store.set('lastPlayer', pickedHuman);
   const opts = play.tournament ? { ...play.opts, tournament: play.tournament } : play.opts;
   const botLevels = ids.map(levelOf);
-  const warmup = settings.warmupDarts && !opts.routine && !opts.practice ? createWarmup(botLevels) : null;
+  const warmup = settings.warmupDarts && play.gameId !== 'levelcheck' && !opts.routine && !opts.practice ? createWarmup(botLevels) : null;
   setMatch({
     ...newMatch(play.gameId, ids.map(nameOf), opts),
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),

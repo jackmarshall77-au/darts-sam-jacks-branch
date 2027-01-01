@@ -9,8 +9,8 @@
 import { won as playerWon, supportsTeams } from '../teams.js';
 import { challengePlay, challengeScore, dailyDouble, dailyGoal, practicePlay, weeklyScores } from '../practice.js';
 import { compute, gameById, selectSetupGame } from '../engine.js';
-import { levelFor } from '../bot.js';
-import { x01HubSummary, x01Legs, x01Stats } from '../stats.js';
+import { botMatch, playerAssessment } from '../bot.js';
+import { assess501, x01HubSummary, x01Legs, x01Stats } from '../stats.js';
 import { WARMUP_STEPS, practiceStreak, warmupStepsToday } from '../routine.js';
 import { localeFor, t } from '../i18n.js';
 import { renderLanding } from './landing.js';
@@ -158,6 +158,7 @@ export function summarizeHubStats(allMatches, playerList = players) {
   return {
     count: finished.length,
     ...x01HubSummary(x01Matches),
+    assessment: assess501(x01Matches),
     delta,
     winRate,
     wins,
@@ -341,7 +342,9 @@ export function renderHub() {
   const ranks = weeklyScores(scores).filter(([pid]) => players.some(p => p.id === pid));
   const cup = currentTournament();
   const cupNext = cup && tourMarked(cup);
-  const botLvl = st?.average != null ? levelFor(st.average).level : (setup.bot ?? 4);
+  const assessment = playerAssessment(st?.assessment, settings?.levelChecks?.[player?.id]);
+  const suggestion = botMatch([assessment]);
+  const botLvl = suggestion?.level ?? 5;
 
   // Primary Hero: Resume when a match is in progress; otherwise Play Now
   let primaryHero;
@@ -401,7 +404,7 @@ export function renderHub() {
     </button>`;
   } else {
     secondaryHero = `<button class="hub-hero-sec" data-hub="quick-bot" data-level="${botLvl}">
-      <span class="hub-sec-tag">${t('Matched to your avg')}</span>
+      <span class="hub-sec-tag">${suggestion && !assessment.level ? t('Matched to your avg') : t('Level {level}', { level: botLvl })}</span>
       <div class="hub-hero-body">
         <h2>${t('Quick Bot Match')}</h2>
         <p>${t('501 · Best of 3 vs Bot Lvl {level}', { level: botLvl })}</p>
@@ -563,7 +566,7 @@ export function hubAct(act, d, { confirmNewGame, startMatch, openSheet, goPlay }
     case 'quick-bot': {
       const pid = primaryPlayer()?.id;
       if (pid == null) { goPlay(); return true; }
-      const lvl = Math.max(1, Math.min(15, Number(d.level) || setup.bot || 4));
+      const lvl = Math.max(1, Math.min(15, Number(d.level) || setup.bot || 5));
       selectSetupGame(setup, 'x01');
       setup.players = [pid, BOT];
       setup.bot = lvl;

@@ -56,6 +56,55 @@ export const botLevel = n => LEVELS[Math.min(LEVELS.length, Math.max(1, Math.rou
 // level that averages 44, not the one on 38). Better than every level gets the top one.
 export const levelFor = average => LEVELS.find(l => l.average >= average) ?? LEVELS.at(-1);
 
+// Career uses the next challenge above. For ordinary matches prefer the
+// closest published average, breaking a tie towards the easier opponent.
+export function closestBot(average) {
+  return LEVELS.reduce((best, skill) =>
+    Math.abs(skill.average - average) < Math.abs(best.average - average) ? skill : best);
+}
+
+// Players with established ratings sit out Quick Ranking.
+export const establishedLevel = history => history?.legs >= 5 ? closestBot(history.average).level : null;
+
+export function playerAssessment(history, saved) {
+  if (!saved || establishedLevel(history)) return history;
+  const skill = botLevel(saved.level);
+  return { average: skill.average, level: skill.level, darts: saved.darts, manual: !!saved.manual };
+}
+
+// Give each rated player one vote regardless of history length.
+export function botMatch(assessments) {
+  const known = assessments.filter(Boolean);
+  if (!known.length) return null;
+  const average = known.reduce((total, a) => total + a.average, 0) / known.length;
+  return { average, level: closestBot(average).level };
+}
+
+// Entries are player assessments, null for unrated humans, or { bot: true }.
+// Return levels for bot positions only. Never assume an unknown human is a zero.
+export function botTargets(lineup, doubles) {
+  const humans = lineup.filter(p => !p?.bot);
+  const group = botMatch(humans);
+  if (!group) return [];
+  const targets = lineup.map(p => p?.bot ? group.level : null);
+  if (!doubles || lineup.length !== 4 || humans.some(p => !p)) return targets;
+  if (humans.length === 1) return targets;
+  for (const [i, player] of lineup.entries()) {
+    if (!player.bot) continue;
+    const partner = lineup[i ^ 1];
+    const opposite = lineup[i ^ 2], diagonal = lineup[i ^ 3];
+    // Two bots together mirror the opposing pair in throwing order.
+    // With one on each side, each mirrors the other team's human.
+    if (partner.bot) targets[i] = closestBot(opposite.average).level;
+    else if (opposite.bot || diagonal.bot) {
+      targets[i] = closestBot((opposite.bot ? diagonal : opposite).average).level;
+    } else {
+      targets[i] = closestBot(opposite.average + diagonal.average - partner.average).level;
+    }
+  }
+  return targets;
+}
+
 // The middle of a bed {seg, mult}, in mm from the bull (+y up): where a player
 // aims for it. A single is its big outer half, between the treble and the
 // double; the 25 ring has no middle of its own, so that is the bull.

@@ -646,6 +646,8 @@ test('Football doubles fills the opposite side, adjusts each bot and switches pa
   tap({ teamSlot: '1' });
   tap({ teamSlot: '2' });
   assert.deepEqual(app.seats().map(app.levelOf), [null, 6, null, 5]);
+  assert.equal(app.botSeatInfo(app.seats()[1]).number, app.botSeatInfo(first).number);
+  assert.equal(app.seats()[3], second);
   tap({ act: 'shuffle-teams' });
   assert.notEqual(app.levelOf(app.seats()[1]), 6);
   tap({ format: 'individual' });
@@ -720,4 +722,22 @@ test('Doubles keeps empty positions when moving, removing, adding and filling se
   slot(2); slot(3);
   assert.deepEqual(app.seats().slice(1), [1, 2, bot]);
   assert.equal(app.setup.teamPositions, undefined);
+});
+
+test('Quick Ranking commits all profiles together only after the last participant finishes', async () => {
+  await fresh([sam, phil]);
+  const m = { ...newMatch('levelcheck', ['Sam', 'Phil'], { groupRanking: true }),
+    id: 'rank1', playerIds: [1, 2], bots: [null, null], seq: 0 };
+  const prior = { 1: { level: 7, manual: true }, 3: { level: 9, darts: 24 } };
+  app.settings.levelChecks = prior;
+  app.setMatch(m);
+  m.log = Array.from({ length: 29 }, (_, ts) => ({ t: 'dart', seg: 0, mult: 0, ts }));
+  app.queueSync();
+  assert.deepEqual(app.settings.levelChecks, prior);
+  m.log.push({ t: 'dart', seg: 0, mult: 0, ts: 30 });
+  app.queueSync();
+  const expected = { 1: { level: 1, darts: 15 }, 2: { level: 1, darts: 15 }, 3: prior[3] };
+  assert.deepEqual(store.get('settings').levelChecks, expected);
+  assert.equal(store.get('match').rankingSaved, true);
+  await settle();
 });

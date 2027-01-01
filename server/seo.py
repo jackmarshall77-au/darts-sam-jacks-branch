@@ -182,6 +182,7 @@ def invite_page(site: str, code: str, room: dict | None) -> Response:
             "x01": "X01", "cricket": "Cricket", "killer": "Killer", "gotcha": "Gotcha",
             "aussie-rules": "Aussie Rules", "clock": "Around the Clock", "bobs27": "Bob's 27",
             "shanghai": "Shanghai", "bermuda": "Bermuda", "segment": "Segment Training",
+            "levelcheck": "Quick Ranking",
             "d99": "99 Darts", "bullseye": "Bullseye", "rcheckout": "Random Checkout",
             "c121": "121 Checkout", "countup": "Count Up", "random": "Random Targets",
             "free": "Free Mode", "zombies": "Zombie Siege",

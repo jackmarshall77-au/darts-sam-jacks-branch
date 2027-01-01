@@ -7,11 +7,11 @@
 
 import { sportIcon } from '../games/sportProgress.js';
 import { sportRules, scoringGuide } from '../games/sportRules.js';
-import { teamSlots, teamName, teamSetup, multiBots, supportsTeams, teamModes, teamRule } from '../teams.js';
+import { bestPartner, setTeamSlots, teamSlots, teamName, teamSetup, multiBots, supportsTeams, teamModes, teamRule } from '../teams.js';
 import { GAMES } from '../games/index.js';
 import { canStart, compute, gameById, needsMore, selectSetupGame } from '../engine.js';
-import { LEVELS, levelFor } from '../bot.js';
-import { x01Stats } from '../stats.js';
+import { LEVELS, botTargets, closestBot, establishedLevel, playerAssessment } from '../bot.js';
+import { assess501 } from '../stats.js';
 import { renderLanding } from './landing.js';
 import { newPlayerRow, roster } from './playerspanel.js';
 import { pct } from './stats.js';
@@ -21,9 +21,9 @@ import { WARMUP_STEPS, practiceStreak } from '../routine.js';
 import { getLang, localeFor, rulesHtml, t, tp } from '../i18n.js';
 import {
   $app, BOT, MAX_PLAYERS, account, api, botAt, botSeatInfo, botSeatName, cleanSetup, connected, countriesFor, dartsFor, esc,
-  fit, flagCode, flagHtml, grams, isBotId, isBotSeat, loadStats, makeBotSeat, match, nameOf, pageFoot, pageHead, players,
+  fit, flagCode, flagHtml, grams, isBotId, isBotSeat, levelOf, loadStats, makeBotSeat, match, nameOf, pageFoot, pageHead, players,
   redraw, refreshStatus, screen, seats, setMatch, setScreen, setTotals, setsOf, settings,
-  setup, statsPath, store, totals, updater
+  setup, statsPath, stepBotSeat, store, totals, updater
 } from '../app.js';
 
 // Whether "Tournament" is on the menu (a computer's line and a phone's). On since 1.8.
@@ -65,6 +65,7 @@ export const menu = {
   stepMoved: false,  // a step has just been opened: bring it into view
   tab: null,  // 'matches' | 'practice' | 'arcade' | 'modes' (null -> follows selected game's kind)
   gameGroup: null,  // collection opened in the game picker
+  balanceOpen: false,
   detailsOpen: false,  // whether secondary player/match details (warm-up darts, dart sets) are expanded
   optHelp: null,  // the option whose "?" is open: its line saying what the chosen setting means shows under it
   rulesOpen: false,  // How to play (see loadRules)
@@ -92,6 +93,7 @@ export const warmupPlayer = () => seats().find(id => !isBotId(id)) ?? players[0]
 export function switchHomeTab(tab) {
   if (tab === 'arcade' && !arcadeEnabled()) return false;
   menu.tab = tab;
+  menu.balanceOpen = false;
   menu.rulesOpen = false;
   menu.optHelp = null;
   if (tab !== 'matches' && tab !== 'practice' && tab !== 'arcade') return false;
@@ -133,7 +135,6 @@ export function renderHome() {
     else if (o.choices ? !o.choices.some(c => c[0] === v) : !(Number.isInteger(v) && v >= o.min && v <= o.max)) setup.opts[o.key] = o.default;
   }
   cleanSetup();
-  followSuggestion();
   if (multiBots(setup) && setup.players.includes(BOT)) {
     setup.players = setup.players.map(id => id === BOT ? makeBotSeat(botAt().level) : id);
   }
@@ -141,15 +142,21 @@ export function renderHome() {
   const doubles = teamSetup(setup);
   const limit = doubles ? 4 : game.maxPlayers;
   const tooMany = limit != null && seats().length > limit;
+  const ranking = game.id === 'levelcheck';
+  const rankingReady = !ranking || rankingLineup().length > 0;
+  const retryRanking = (ranking || showPlayerLevels()) && seats().some(id => unavailable.has(id));
   const enough = doubles ? seats().length === 4 : !tooMany && canStart(game, seats().length), people = seats().some(id => !isBotId(id));
   // Why Start can't be pressed, said beside it: on a phone the players' step may be shut. (Nobody
   // picked at all needs no saying: that step's own line says it.)
-  const why = doubles && seats().length !== 4 ? t('Choose four players, two per team.')
+  const why = ranking && seats().length && !rankingReady
+    ? retryRanking ? t('501 history unavailable.') : seats().every(alreadyRated) ? t('Already rated') : t('Loading…')
+    : doubles && seats().length !== 4 ? t('Choose four players, two per team.')
     : needsMore(game, seats().length) ? t('{game} needs two or more players.', { game: t(game.name) })
     : tooMany ? t('{n} players at most.', { n: game.maxPlayers })
     : seats().length && !people ? t('Choose who plays the bot.') : '';
   const start = `${why ? `<p class="warn small startnote">${esc(why)}</p>` : ''}
-    <button class="primary start" data-act="start" ${people && enough ? '' : 'disabled'}>${t('Start {game}', { game: t(game.name) })}</button>`;
+    ${ranking && retryRanking ? `<button data-act="ranking-retry">${t('Retry')}</button>` : ''}
+    <button class="primary start" data-act="start" ${people && enough && rankingReady ? '' : 'disabled'}>${t('Start {game}', { game: t(game.name) })}</button>`;
   const scrolled = document.querySelector('.home-body')?.scrollTop ?? 0;  // a tap redraws the menu: stay where it was
   const hasModesTab = TOURNAMENT_ON_MENU || players.length > 0 || careerEnabled();
   if (!menu.tab || (menu.tab === 'modes' && !hasModesTab)
@@ -223,7 +230,6 @@ export function renderHome() {
         <div class="modes-list">${tourLine()}${warmupHtml()}${careerLine()}</div>
       </div>`
     : step('game', activeTab === 'matches' ? matchesBody : activeTab === 'arcade' ? arcadeSection : practiceBody, details);
-  const hasDetails = settings.warmupDarts || setup.players.some(id => setsOf(id).length > 1);
   $app.innerHTML = `<div class="page">
     ${pageHead('home')}
     ${account.guest ? `<p class="guestnote muted small">${t('Your games are kept on this device only. {signin} to keep them and see your stats.',
@@ -251,13 +257,18 @@ export function renderHome() {
     }${players.length && !roster.adding ? `<button class="chip ghost" data-act="newplayer">${t('+ Local')}</button>` : ''}</div>
     ${doubles ? teamPicker() : seats().length ? `<div class="picked-players">${seats().map((id, i) => pickedPlayer(id, i)).join('')}</div>`
       : `<p class="muted">${t('Add a player to get started.')}</p>`}
-    ${botNote(game)}
-    ${multiBots(setup) && !doubles ? `<p class="muted small">${t('Each bot has its own level. New bots start at level {level}.', { level: botAt().level })}</p>` : ''}
-    ${!doubles && seats().length ? `<p class="muted small">${t('Tap who is playing, in throwing order. With two or more, Start asks who throws first.')}</p>` : ''}
-    <button class="details-toggle" data-act="homedetails" aria-expanded="${menu.detailsOpen || hasDetails && menu.detailsOpen}">
+    ${!doubles && seats().length ? `<p class="muted small">${ranking
+      ? t('Take turns in the order shown. Levels save when everyone finishes.')
+      : t('Tap who is playing, in throwing order. With two or more, Start asks who throws first.')}</p>` : ''}
+    ${game.bot && seats().length ? `<button class="details-toggle" data-act="balance-game" aria-expanded="${menu.balanceOpen}">
+      ${menu.balanceOpen ? '▾' : '▸'} ${t('Balance game')}
+    </button>` : ''}
+    ${showPlayerLevels() ? balancePanel() : ''}
+    ${!ranking && retryRanking ? `<p class="muted small">${t('501 history unavailable.')} <button class="link" data-act="ranking-retry">${t('Retry')}</button></p>` : ''}
+    ${ranking ? '' : `<button class="details-toggle" data-act="homedetails" aria-expanded="${menu.detailsOpen}">
       ${menu.detailsOpen ? '▾' : '▸'} ${t('Warm-up darts &amp; dart sets')}
-    </button>
-    ${menu.detailsOpen ? `<div class="details-panel">
+    </button>`}
+    ${!ranking && menu.detailsOpen ? `<div class="details-panel">
       <button class="switchtick warmup-opt" role="switch" aria-checked="${!!settings.warmupDarts}" data-act="warmup-toggle"><span>${t('Throw 9 warm-up darts before the match')}</span><i class="switch"></i></button>
       ${dartsRows()}
     </div>` : ''}
@@ -385,10 +396,13 @@ function setupOptions(game) {
 function optLabelHelp(o) {
   const lbl = t(o.label);
   const cut = lbl.lastIndexOf(' ') + 1;
-  const open = menu.optHelp === o.key;
-  return `${lbl.slice(0, cut)}<span class="nowrap">${lbl.slice(cut)}<button class="opt-q"
-    data-opthelp="${o.key}" aria-label="${esc(t('What does {label} mean?', { label: lbl }))}" aria-expanded="${open}" ${open ? 'aria-describedby="opt-pop"' : ''}>?</button></span>${
-    open ? `<span class="opt-help opt-pop" role="tooltip" id="opt-pop">${esc(o.help(setup.opts[o.key], setup.opts))}</span>` : ''}`;
+  return `${lbl.slice(0, cut)}<span class="nowrap">${lbl.slice(cut)}${helpButton(o.key, lbl)}</span>${
+    menu.optHelp === o.key ? `<span class="opt-help opt-pop" role="tooltip" id="opt-pop">${esc(o.help(setup.opts[o.key], setup.opts))}</span>` : ''}`;
+}
+function helpButton(key, label) {
+  const open = menu.optHelp === key;
+  return `<button class="opt-q" data-opthelp="${esc(key)}" aria-label="${esc(t('What does {label} mean?', { label }))}"
+    aria-expanded="${open}" ${open ? 'aria-describedby="opt-pop"' : ''}>?</button>`;
 }
 // The popover goes on Escape or a tap anywhere else (a second tap on its "?" is app.js's). Taken off the
 // page where it is, not by drawing the menu again, so that whatever was tapped is left to act. Returns its "?".
@@ -463,16 +477,31 @@ function multiBotChip() {
 function botChip() {
   return `<button class="chip ghost" data-pick="${BOT}" title="${esc(t('Play against the computer'))}">${t('+ Bot')}</button>`;
 }
+const showPlayerLevels = () => menu.balanceOpen && !!gameById(setup.gameId)?.bot;
 function pickedPlayer(id, i, team = false) {
-  const bot = isBotId(id), name = botSeatName(id) ?? nameOf(id);
+  const bot = isBotId(id), seat = botSeatInfo(id);
+  const name = seat ? `${t('Bot')} ${seat.number}` : id === BOT ? t('Bot') : nameOf(id);
   const country = !bot && countriesFor().find(([code]) => code === flagCode(id));
-  const average = !bot && onX01() ? averages[id] : null;
-  const meta = [
-    country ? esc(country[2]) : '',
-    average == null ? '' : `${t('501 average')}: ${average.toFixed(1)}`,
-  ].filter(Boolean);
-  const details = meta.length ? `<small class="picked-player-meta">${meta.join('<span aria-hidden="true"> · </span>')}</small>` : '';
-  const controls = isBotSeat(id) ? botControls(id) : id === BOT ? botControls(id) : '';
+  const rated = !bot && showPlayerLevels();
+  const assessment = rated && assessmentFor(id);
+  const level = seat?.level ?? (id === BOT ? botAt().level : assessment ? closestBot(assessment.average).level : null);
+  const known = id < 0 || assessments.has(id);
+  let detail = '';
+  if (bot && level && showPlayerLevels()) {
+    detail = t('Approx. {avg} per three darts', { avg: LEVELS[level - 1].average });
+  } else if (assessment?.manual) {
+    detail = t('Manual') + ' &middot; ' + t('Approx. {avg} per three darts', { avg: LEVELS[level - 1].average });
+  } else if (assessment?.level) {
+    detail = t('Quick Ranking') + ' &middot; ' + t('{n} darts', { n: assessment.darts });
+  } else if (assessment) {
+    detail = t('501 average') + ' ' + assessment.average.toFixed(1) + ' &middot; ' +
+      tp(assessment.legs, '{n} leg', '{n} legs');
+  } else if (rated) detail = known ? t('Unranked') : '';
+  else if (!bot && onX01() && assessments.get(id)) detail = t('501 average') + ' ' + assessments.get(id).average.toFixed(1);
+  if (setup.gameId === 'levelcheck' && alreadyRated(id)) detail = t('Already rated') + ' &middot; ' + t('Sitting out');
+  const meta = [country ? esc(country[2]) : '', detail].filter(Boolean);
+  const details = meta.length ? `<small class="picked-player-meta">${meta.join('<span aria-hidden="true"> &middot; </span>')}</small>` : '';
+  const controls = rated || seat || id === BOT ? levelControls(id, level, seat) : '';
   const content = `<span><b>${bot ? '' : flagHtml(id)}${esc(name)}</b>${details}</span>`;
   return `<div class="picked-player">
     ${team
@@ -482,79 +511,175 @@ function pickedPlayer(id, i, team = false) {
       aria-label="${esc(t('Remove {name}', { name }))}" title="${esc(t('Remove {name}', { name }))}">×</button></div>
   </div>`;
 }
-function botControls(id) {
-  if (isBotSeat(id)) {
-    const { level } = botSeatInfo(id);
-    return `<div class="choices stepper picked-level">
-      <button data-botseatlevel="${esc(id)}" data-step="-1" aria-label="${esc(t('Easier'))}" ${level <= 1 ? 'disabled' : ''}>−</button>
-      <b>${level}</b><button data-botseatlevel="${esc(id)}" data-step="1" aria-label="${esc(t('Harder'))}" ${level >= LEVELS.length ? 'disabled' : ''}>+</button></div>`;
-  }
-  if (id !== BOT) return '';
-  const b = botAt();
-  return `<div class="choices stepper picked-level">
-      <button data-botlevel="-1" aria-label="${esc(t('Easier'))}" ${b.level <= 1 ? 'disabled' : ''}>−</button>
-      <b>${b.level}</b><button data-botlevel="1" aria-label="${esc(t('Harder'))}" ${b.level >= LEVELS.length ? 'disabled' : ''}>+</button></div>`;
+function levelControls(id, level, seat) {
+  const bot = seat || id === BOT;
+  const step = delta => {
+    if (!bot) return '';
+    const data = seat ? `data-botseatlevel="${esc(id)}" data-step="${delta}"`
+      : `data-botlevel="${delta}"`;
+    const disabled = delta < 0 ? !level || level <= 1 : level >= LEVELS.length;
+    const label = delta < 0 ? t('Easier') : t('Harder');
+    return `<button ${data} aria-label="${esc(label)}" ${disabled ? 'disabled' : ''}>${delta < 0 ? '&minus;' : '+'}</button>`;
+  };
+  return `<div class="choices stepper picked-level ${bot ? 'bot-level' : 'human-level'}"
+    role="group" aria-label="${esc(t('Level'))}">${step(-1)}<b>${level ?? '?'}</b>${step(1)}</div>`;
 }
-function botNote(game) {
-  if (multiBots(setup)) return '';
-  if (!seats().includes(BOT)) return '';
-  const b = botAt();
-  return `<p class="muted small">${t('Level {level} of {total}: the computer averages about {avg} and hits about {pct}% of its darts at a double.', {
-      level: b.level, total: LEVELS.length, avg: b.average, pct: Math.round(b.checkout * 100),
-    })}${suggestionNote(b)}</p>`;
+
+// The statistics page and setup use the same recorded visits. Keep the
+// assessment in memory and refresh when a new result arrives.
+const assessments = new Map();
+const unavailable = new Set();
+const verified = new Map();
+const alreadyRated = id => !!establishedLevel(assessments.get(id));
+
+// Keep established players in the original lineup, but leave them out of
+// the drill. Check every selected profile before starting the group.
+export function rankingLineup() {
+  const ids = seats().filter(id => !isBotId(id));
+  if (ids.some(id => id > 0 && (!avgAsked.has(id) || verified.get(id) !== avgAsked.get(id) || unavailable.has(id)))) return [];
+  return ids.filter(id => !alreadyRated(id));
 }
-// Each player's 501 average, so it can identify their skill in any game. {player id: three-dart
-// average, or null with no 501 legs}, from the same history and calculation as stats.js, asked for
-// when the menu is drawn and again once a game has gone in. Kept only while the app is open.
-let averages = {};
-export const avgAsked = new Map();  // player id -> when theirs was last asked for
+
+// Only an explicit matching request can launch a setup drill. A missing
+// history response must not be mistaken for a new player.
+function matchingPlan(action) {
+  const lineup = seats();
+  if (!showPlayerLevels()) return null;
+  if (action === 'balance-teams') {
+    if (!teamSetup(setup) || lineup.length !== 4 || setup.players.length !== 4) return null;
+  } else if (!lineup.some(isBotId)) return null;
+  const humans = lineup.filter(id => !isBotId(id));
+  if (!humans.length) return null;
+  const missing = humans.filter(id => !assessmentFor(id));
+  const eligible = rankingLineup();
+  const ready = humans.every(id => alreadyRated(id) || eligible.includes(id));
+  return { missing, ready };
+}
+
+export function requestBalance(action, start, apply) {
+  const plan = matchingPlan(action);
+  if (!plan?.ready) return;
+  const ids = plan.missing;
+  if (!ids.length) return apply();
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal ranking-picker';
+  dialog.setAttribute('aria-labelledby', 'ranking-title');
+  const reason = action === 'balance-teams'
+    ? tp(ids.length, '{n} player needs a ranking to balance teams.', '{n} players need rankings to balance teams.')
+    : tp(ids.length, '{n} player needs a ranking to match bot levels.',
+    '{n} players need rankings to match bot levels.');
+  dialog.innerHTML = `<form class="modal-card" method="dialog">
+    <h1 id="ranking-title">${t('Quick Ranking')}</h1>
+    <p>${reason}</p>
+    <ul>${ids.map(id => `<li>${flagHtml(id)}${esc(nameOf(id))}</li>`).join('')}</ul>
+    <p class="muted">${t('Throw 15 to 24 darts each. Allow about {minutes} minutes in total.', { minutes: ids.length * 2 })}</p>
+    <div class="modal-actions"><button type="button">${t('Cancel')}</button>
+      <button class="primary" type="submit">${t('Start')}</button></div></form>`;
+  dialog.querySelector('[type="button"]').onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  dialog.onsubmit = event => {
+    event.preventDefault();
+    dialog.close();
+    const current = matchingPlan(action);
+    if (screen === 'home' && current?.ready && current.missing.length === ids.length &&
+        ids.every((id, i) => current.missing[i] === id)) start(ids);
+  };
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+export function returnToBalance() {
+  menu.tab = tabOfGame(gameById(setup.gameId));
+  menu.gameGroup = gameById(setup.gameId).collection ?? null;
+  menu.balanceOpen = true;
+  menu.step = 'players';
+  menu.stepMoved = true;
+  menu.optHelp = null;
+  renderHome();
+}
+export const avgAsked = new Map();
 const AVG_FRESH = 60000;
 const onX01 = () => setup.gameId === 'x01';
 export function loadAverages() {
   for (const id of seats()) {
     if (typeof id !== 'number' || id <= 0 || isBotId(id) || Date.now() - (avgAsked.get(id) ?? 0) < AVG_FRESH) continue;
-    avgAsked.set(id, Date.now());
+    const asked = Date.now();
+    avgAsked.set(id, asked);
     loadStats(statsPath(id, 'x01'), connected ? 10000 : 2500).then(st => {
-      const average = x01Stats(st.matches ?? [], 501)?.average ?? null;
-      if (averages[id] === average) return;
-      averages = { ...averages, [id]: average };
+      if (avgAsked.get(id) !== asked) return;
+      const assessment = assess501(st.matches ?? []);
+      verified.set(id, asked);
+      if (st.saved && !establishedLevel(assessment)) unavailable.add(id);
+      else unavailable.delete(id);
+      const previous = assessments.get(id);
+      if (!showPlayerLevels() && setup.gameId !== 'levelcheck' && assessments.has(id) && previous?.average === assessment?.average && previous?.legs === assessment?.legs) return;
+      assessments.set(id, assessment);
       if (screen === 'home') redraw(renderHome);
-    }, () => { avgAsked.delete(id); });  // no answer and no copy: ask again the next time
+    }, () => {
+      if (avgAsked.get(id) !== asked) return;
+      unavailable.add(id);
+      if (screen === 'home' && (setup.gameId === 'levelcheck' || showPlayerLevels())) redraw(renderHome);
+      else avgAsked.delete(id);
+    });
   }
 }
-// The people down to play whose average is known: [[name, average]].
-const averaged = () => onX01() ? seats().filter(id => id !== BOT && averages[id] != null).map(id => [nameOf(id), averages[id]]) : [];
-// Said quietly under the players (and on a phone, on the players' line of the menu).
+const people = () => seats().filter(id => !isBotId(id) && assessments.get(id));
+const assessmentFor = id => playerAssessment(assessments.get(id), settings.levelChecks?.[id]);
+
 function averagesLine() {
-  const got = averaged();
+  if (!onX01()) return '';
+  const got = people().map(id => [nameOf(id), assessments.get(id).average]);
   if (!got.length) return '';
   return got.length === 1 ? t("{name}'s 501 average: {avg}", { name: esc(got[0][0]), avg: got[0][1].toFixed(1) })
     : t('501 averages: {list}', { list: got.map(([name, a]) => `${esc(name)} ${a.toFixed(1)}`).join(' · ') });
 }
-// The level that suits who is playing: {level, average, whose}, or null when nobody's average is
-// known. With more than one person playing it goes by their averages taken together.
-function botSuggestion() {
-  const got = averaged();
-  if (!got.length) return null;
-  const average = got.reduce((t, [, a]) => t + a, 0) / got.length;
-  const whose = got.length === 1
-    ? t("{name}'s 501 average of {avg}", { name: esc(got[0][0]), avg: average.toFixed(1) })
-    : t("the players' 501 average of {avg}", { avg: average.toFixed(1) });
-  return { level: levelFor(average).level, average, whose };
+
+function teamPartner() {
+  if (!teamSetup(setup) || setup.players.length !== 4 || seats().length !== 4) return null;
+  return bestPartner(setup.players.map(id => isBotId(id)
+    ? LEVELS[levelOf(id) - 1]?.average : assessmentFor(id)?.average));
 }
-// The bot's level follows the suggestion (setup.botAuto) until the level is set by hand, and
-// again once the suggestion is taken up. A level chosen before there were suggestions was
-// chosen by hand; someone who has never set one starts off following.
-const botFollows = () => setup.botAuto ?? setup.bot == null;
-export function followSuggestion() {
-  const s = botSuggestion();
-  if (s && botFollows()) { setup.bot = s.level; setup.botAuto = true; }
+
+export function applyBalance(action) {
+  if (action !== 'balance-teams') return matchBotLevels();
+  const partner = teamPartner();
+  if (partner == null) return;
+  menu.teamSlot = null;
+  const slots = teamSlots(setup);
+  [slots[1], slots[partner]] = [slots[partner], slots[1]];
+  setTeamSlots(setup, slots);
 }
-function suggestionNote(b) {
-  const s = botSuggestion();
-  if (!s) return '';
-  if (s.level === b.level) return t(botFollows() ? ' Picked to suit {whose}.' : ' It is the level to suit {whose}.', { whose: s.whose });
-  return `${t(' Level {level} would suit {whose}.', { level: s.level, whose: s.whose })} <button class="link" data-act="botsuggest">${t('Use level {level}', { level: s.level })}</button>`;
+
+function balancePanel() {
+  const row = (action, title, detail, label) => {
+    const plan = matchingPlan(action);
+    if (!plan) return '';
+    const balanced = action === 'balance-teams' && plan.ready && teamPartner() === 1;
+    return `<div class="balance-action">
+      <div><b>${title}</b><small class="muted" aria-live="polite">${balanced ? t('These teams are already the closest match.') : detail}</small></div>
+      <button data-act="${action}" ${plan.ready && !balanced ? '' : 'disabled'}>${label}</button>
+    </div>`;
+  };
+  const rows = row('balance-teams', t('Balance teams'), t('Swap players to make the teams as even as possible.'), t('Arrange')) +
+    row('match-bots', t('Match bot levels'), t('Set bot levels once, then adjust them with + or -.'), t('Match'));
+  return rows ? `<div class="details-panel balance-panel">${rows}</div>` : '';
+}
+
+// Only addition, explicit matching and a finished setup drill set levels.
+// Ordinary redraws, player edits and team changes never overwrite them.
+export function matchBotLevels(added = null) {
+  const doubles = teamSetup(setup);
+  const ids = doubles ? teamSlots(setup) : seats();
+  // Project vacant doubles slots as future bots so adding opponents one at
+  // a time mirrors the same pair as filling the team in one go.
+  const targets = botTargets(ids.map(id => id == null || isBotId(id) ? { bot: true } : assessmentFor(id)), doubles);
+  ids.forEach((id, i) => {
+    if (id == null || (added && !added.includes(id))) return;
+    const level = targets[i] ?? (added ? 5 : null);
+    if (level == null) return;
+    if (id === BOT) setup.bot = level;
+    else if (isBotSeat(id)) stepBotSeat(id, level - botSeatInfo(id).level);
+  });
 }
 
 // Which darts each player is throwing: a line for each one playing who has more than one set

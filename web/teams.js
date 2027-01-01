@@ -28,6 +28,22 @@ export function setTeamSlots(setup, slots) {
   else delete setup.teamPositions;
 }
 
+// Keep the first thrower in place. Try all three partners, preferring
+// the existing sides on ties. Compare expected points per three darts.
+export function bestPartner(averages) {
+  if (averages.length !== 4 || !averages.every(Number.isFinite)) return null;
+  const total = averages.reduce((sum, value) => sum + value, 0);
+  let partner = 1, gap = Infinity;
+  for (let i = 1; i < 4; i++) {
+    const difference = Math.abs(2 * (averages[0] + averages[i]) - total);
+    if (difference < gap - 1e-9) {
+      partner = i;
+      gap = difference;
+    }
+  }
+  return partner;
+}
+
 // These choices only apply to local pairs. Keep them separate from individual and online rules.
 export function teamModes(id) {
   if (id === 'aussie-rules') return [

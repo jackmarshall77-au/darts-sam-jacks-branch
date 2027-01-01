@@ -30,7 +30,7 @@ import { renderLanding } from './landing.js';
 import { knockFlashing, knockedBanner } from './cameras.js';
 import { knockHold } from '../knockhold.js';
 import { boardAskBanner } from '../boardclaim.js';
-import { loadRules, menu, renderHome } from './home.js';
+import { loadRules, menu, renderHome, returnToBalance } from './home.js';
 import { summaryHtml } from './stats.js';
 import { onMatchQuit, onMatchUndone, onMatchWon, openTournament, quitTerms } from './tournament.js';
 import { careerResultHtml, onCareerUndone, onCareerWon, openCareer } from './career.js';
@@ -584,7 +584,7 @@ function finishLocalEdit(prevWon, hadPull, hadHeld) {
     if (match.opts?.routine) recordWarmupStep(store, WARMUP_STEPS[match.opts.routine.step]?.gameId ?? match.gameId);
   }
   store.set('match', match);
-  queueSync();
+  queueSync(after);
   savePractice(store, match, after);
   if (prevWon && after.winner == null) {
     if (match.opts?.tournament) onMatchUndone(match);
@@ -1978,6 +1978,8 @@ export function finishWarmup() {
   renderGame();
 }
 export function push(ev, fromPreviousVisit = false) {
+  if (match?.gameId === 'levelcheck' && ev.t === 'dart' && landingWait?.preview &&
+      landingWait.event === match.log.at(-1) && Date.now() < landingWait.until) return;
   if (cameraWaiting() && !fromPreviousVisit && !ev._remote && ['dart', 'visit', 'next', 'bust'].includes(ev.t)) return;
   if (!ev._remote && ev.src !== 'bot' && turnWaiting()) return;
   if (!ev._remote && ev.src === 'cam' && pullWaiting()) return;
@@ -2005,6 +2007,9 @@ export function push(ev, fromPreviousVisit = false) {
   }
   const before = compute(match);
   if (before.winner != null || (before.chooser != null && ev.t !== 'nominate')) return;
+  // A level check needs three actual throws per target. Takeout, keyboard
+  // and voice shortcuts must not fill an unfinished visit with misses.
+  if (match.gameId === 'levelcheck' && ev.t === 'next') return renderGame();
   if (ev.t === 'next' && usingCamera() && !ev._remote && ev.src !== 'bot') removalNotice('');
   if (ev.t === 'dart' && ev.src !== 'bot') removal = null;
   if (ev.t === 'dart' && !ev._remote && (before.pendingHalfInning || before.pendingInnings)) return;
@@ -2067,7 +2072,7 @@ export function push(ev, fromPreviousVisit = false) {
     guestGameWon(after);
   }
   store.set('match', match);
-  queueSync();
+  queueSync(after);
   if (after.winner != null && match.opts?.tournament) onMatchWon(match);  // the result counts from the winning dart
   if (after.winner != null && match.opts?.career) onCareerWon(match);
   // What the next thrower has left, once they are on a finish (X01, 170 or
@@ -2192,7 +2197,8 @@ export function push(ev, fromPreviousVisit = false) {
   const f = review ? null : visitFlash(game, before, after, outcome);
   // Keep the outgoing player's targets during the landing. The actual match
   // is already scored, so a correction or a new event cancels this preview.
-  const preview = outcome && ev.t === 'dart' && ev.src !== 'bot' && (f || review || after.winner != null)
+  const rankingLanding = game.id === 'levelcheck' && (visitEnded || after.winner != null);
+  const preview = ev.t === 'dart' && ev.src !== 'bot' && (rankingLanding || (outcome && (f || review || after.winner != null)))
     ? { ...before, ...game.landingState?.(before, ev, after), throws: after.throws, turn: [...before.turn, ev], turnOver: true, lastVisit: null } : null;
   const notice = ev.t === 'dart' && !f && flashOn() && game.dartNotice?.(after);
   const delay = preview ? HUMAN_LANDING_MS
@@ -2228,6 +2234,7 @@ export function push(ev, fromPreviousVisit = false) {
   renderGame();
 }
 export function undo() {
+  if (match?.rankingSaved) return;
   if (isOnlineMatch(match)) {
     const myId = match.online.myAccountId ?? account.account?.id ?? null;
     if (!connected || !canOnlineUndo(match.online, myId, match.log.length)) return;
@@ -2351,6 +2358,7 @@ export function quitGame(save, loser = null, onDone = null) {
     if (save) data.saveMatch(match);  // as it stands: every dart of it is already queued
     else data.quitMatch(match);
   }
+  const fromBalance = match.gameId === 'levelcheck' && match.opts.fromBalance;
   const ofTournament = match.opts?.tournament?.id;
   const ofCareer = match.opts?.career?.playerId;
   if (ofTournament) onMatchQuit(match, loser, save);  // given up: the other goes through
@@ -2390,6 +2398,7 @@ export function quitGame(save, loser = null, onDone = null) {
   }
   if (wasOnline) { openOnline(); return mark(); }
   if (ofCareer != null) { openCareer(ofCareer); return mark(); }
+  if (fromBalance) { returnToBalance(); return mark(); }
   if (!ofTournament) return goHome();
   openTournament(ofTournament);
   mark();
@@ -2785,6 +2794,26 @@ function teamCards(s, current) {
   }).join('') + '</div>';
 }
 
+function showRankingResults(game, state) {
+  clearTurnWait();
+  clearTimeout(flashTimer);
+  clearInterval(heldTick);
+  held = flash = null;
+  const rows = state.players.map((name, i) => {
+    const run = state.runs[i];
+    const result = run.rating ? t('Level {level}', { level: run.rating }) : t('Unranked');
+    return `<li><span>${playerFlag(i)}${esc(name)}</span>
+      <small class="muted">${t('{n} darts', { n: run.errors.length })}</small><b>${result}</b></li>`;
+  }).join('');
+  $app.innerHTML = `<main class="ranking-results"><section>
+    <h1>${game.result(state)}</h1><ol>${rows}</ol>
+    <p class="muted">${t('After five standard 501 legs, your average determines your level.')}</p>
+    <button class="primary" data-act="ranking-continue">${t('Continue')}</button>
+  </section></main>`;
+  publishLive(buildLiveSnapshot(game, state));
+  publishTv(match);
+}
+
 export function renderGame() {
   if (account.locked) return renderLanding();
   menu.rulesOpen = false;  // the menu, when it is next seen, starts from its games
@@ -2829,6 +2858,7 @@ export function renderGame() {
   if (rulesHost?.dataset?.matchId != null && rulesHost.dataset.matchId !== String(match.id)) closeGameRules();
   const s = landingPreview || compute(match);
   if (!landingPreview && boardScoring()) boardClaim.matchState?.(String(match.id ?? match.started), s.winner != null);
+  if (game.id === 'levelcheck' && s.winner != null) return showRankingResults(game, s);
   if (careerActive(match) && banter?.matchId !== match.id) setBanter('intro', careerLvl(match), match);
   loadBases();  // (once a game: what everyone held before it)
   if (s.winner != null && photoAsk && photosOn() === null) askPhotos();
@@ -3077,7 +3107,8 @@ export function renderGame() {
   const rulesTool = game.collection === 'world-of-sports'
     ? `<button class="ghost" data-act="game-rules">${t('Rules')}</button>` : '';
   const shortcuts = splitVisit && !simple && !pad && settings.theme === 'dark-blue';
-  const keyHint = !review && !simple && s.winner == null ? (pad
+  const checkingLevel = game.id === 'levelcheck' && !warming;
+  const keyHint = !checkingLevel && !review && !simple && s.winner == null ? (pad
     ? t('Keys: 0–9 type · Enter submit · N no score{bust} · P board · Z undo{voice}', { bust: game.bust ? t(' · B bust') : '', voice: speech.supported() ? t(' · V voice') : '' })
     : t('Keys: M miss · N no score{bust} · Space end turn · Z undo · T TV · P keypad{voice}', { bust: game.bust ? t(' · B bust') : '', voice: speech.supported() ? t(' · V voice') : '' })) : '';
   const tools = [...matchTools, rulesTool, `<button class="ghost" data-act="view-open">${t('View')}</button>`,
@@ -3205,7 +3236,7 @@ export function renderGame() {
       ? `<div class="botwait online-correct-prompt"><span>${t('Spotted a wrong dart?')}</span><button data-act="online-correct-open">${t('Fix last visit')}</button></div>` : ''}
     ${!isOnline && !localEdit && localPrevDarts.length > 0
       ? `<div class="botwait online-correct-prompt"><span>${t('Spotted a wrong dart?')}</span><button data-act="local-fix-open">${t('Fix last visit')}</button></div>` : ''}
-    ${turnWaiting() ? `<div class="botwait turnwait"><span>${t('{name} throws in {s}s.', { name: esc(s.players[s.current]), s: `<b>${turnWaitLeft()}</b>` })}</span></div>` : ''}
+    ${turnWaiting() && !(checkingLevel && landingPreview) ? `<div class="botwait turnwait"><span>${t('{name} throws in {s}s.', { name: esc(s.players[s.current]), s: `<b>${turnWaitLeft()}</b>` })}</span></div>` : ''}
     ${!review && botPullWaiting(s) ? `<div class="botwait"><span>${t('{name} is waiting for you to pull your darts.', {
       name: esc(s.players[s.current]),
     })}</span>
@@ -3244,10 +3275,10 @@ export function renderGame() {
                   : `<button class="primary" data-act="${match.opts.practice ? 'practice-again' : 'rematch'}">${t('Play again')}</button>`}`
           : review ? `<button class="primary" data-act="next-end">${game.nextLabel(s)}</button>`
           : pad ? '' : `<button data-act="miss" ${botUp(s) || onlineWait(match, s) || s.chooser != null || view.turnOver ? 'disabled' : ''}>${t('Miss')}</button>
-             <button class="${view.turnOver || (game.keep && (view.turn.length || game.canKeep?.(view))) ? 'primary ready ' : ''}end" data-act="next"${emptyVisit ? ` data-empty-visit="${match.log.length}"` : ''} ${botUp(s) || onlineWait(match, s) || s.chooser != null ? 'disabled' : ''}>${game.endTurnLabel?.(view) ?? t('End turn')}</button>`}
+             ${checkingLevel ? '' : `<button class="${view.turnOver || (game.keep && (view.turn.length || game.canKeep?.(view))) ? 'primary ready ' : ''}end" data-act="next"${emptyVisit ? ` data-empty-visit="${match.log.length}"` : ''} ${botUp(s) || onlineWait(match, s) || s.chooser != null ? 'disabled' : ''}>${game.endTurnLabel?.(view) ?? t('End turn')}</button>`}`}
     </div>
     ${againLine}
-    ${!sports && !review && !simple && !warming && s.winner == null && !pad ? `<div class="quick-acts${game.bust ? '' : ' solo'}">
+    ${!checkingLevel && !sports && !review && !simple && !warming && s.winner == null && !pad ? `<div class="quick-acts${game.bust ? '' : ' solo'}">
       <button data-act="noscore" ${botUp(s) || onlineWait(match, s) || view.turn.length || view.turnOver ? 'disabled' : ''}>${t('No score')}</button>${
       game.bust ? `<button class="bust-btn" data-act="bust" ${botUp(s) || onlineWait(match, s) || view.turnOver || !game.canBust?.(view) ? 'disabled' : ''}>${t('Bust')}</button>` : ''}
     </div>` : ''}
@@ -3366,7 +3397,9 @@ export function renderGame() {
     fresh && !pad && (!landed || !!landingPreview), comparison);
   gameBoard.ui.showHighlights?.(s.winner == null ? (game.highlights?.(boardState) ?? []) : []);
   const target = sportFinish ? null : game.target?.(boardState) ?? null;
-  const framing = sports && !warming && !pad && !summary && (!tv || tvCamOn()) ? sportCamera(game, boardState, suggested) : null;
+  const rankingBull = checkingLevel && target?.seg === 25;
+  const framing = rankingBull ? game.tvCamera(boardState)
+    : sports && !warming && !pad && !summary && (!tv || tvCamOn()) ? sportCamera(game, boardState, suggested) : null;
   const coOn = settings.checkouts !== false && settings.checkoutHighlight !== false;
   const coTarget = !target && !botUp(s) ? game.checkoutTarget?.(view, { checkouts: coOn }) ?? null : null;
   let tvCam = tv && !pad && !summary && tvCamOn() ? framing ?? withNeighbours(game.tvCamera?.(boardState) ?? (target ? cameraForBed(target) : null)) : null;
@@ -3422,7 +3455,7 @@ export function renderGame() {
     syncTvPip(null, '');
   }
   const activeView = tvPanned && tvCam ? (gameBoard.ui.viewBox?.() ?? tvCam.viewBox) : (tvCam?.viewBox ?? null);
-  gameBoard.ui.showTarget(suggested ?? target ?? coTarget, { zoom: !!target && !tvCam && !sports, viewBox: activeView ?? framing?.viewBox, glideMs: tvPeek ? 260 : tvCam?.finishing ? 520 : 340 });
+  gameBoard.ui.showTarget(suggested ?? target ?? coTarget, { zoom: !!target && !tvCam && !sports && !rankingBull, viewBox: activeView ?? framing?.viewBox, glideMs: tvPeek ? 260 : tvCam?.finishing ? 520 : 340 });
   refreshStatus();
   rtc?.attachVideos?.($app);
   rtc?.syncSpeakingDom?.($app);

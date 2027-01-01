@@ -21,6 +21,7 @@ import { dismissReplayOffer, missingClip, openReplay, saveReplayInBackground, st
 import { saveCheckout, shareMatchCard } from './sharecard.js';
 import { WARMUP_STEPS } from './routine.js';
 import { botLevel } from './bot.js';
+import { rankingUpdates } from './games/levelCheck.js';
 import { createPhoneUi } from './phoneui.js';
 import { camerasAligned, cameraRing, camChipLabel, camStatusSheet, closeViewSheet, openViewSheet, viewSheetTap } from './camchip.js';
 import { omni, omniControl, omniLabel, omniLive, paintOmni } from './omni.js';
@@ -42,7 +43,7 @@ import { closeSection, listShown, openSection, renderSettings, sectShown, settin
 import { boardAct } from './screens/boardspanel.js';
 import { loadRelease } from './screens/release.js';
 import { deep, deleteMatchAct, drawPlayers, exportStatsCsv, renderPlayers, renderSheet, sheet, statsData, statsView } from './screens/stats.js';
-import { avgAsked, careerEnabled, followSuggestion, limitLineup, loadAverages, loadRules, loadTotals, menu, onlineEnabled, renderHome, switchHomeTab, tabOfGame, warmupPlayer } from './screens/home.js';
+import { avgAsked, careerEnabled, applyBalance, requestBalance, matchBotLevels, limitLineup, loadAverages, loadRules, loadTotals, menu, onlineEnabled, rankingLineup, renderHome, returnToBalance, switchHomeTab, tabOfGame, warmupPlayer } from './screens/home.js';
 import { closeHubSheet, hubAct, hubResetCache, renderHub } from './screens/hub.js';
 import { createOnlineClient, parseOnlineHash } from './online.js';
 import { createRtcManager } from './rtc.js';
@@ -320,8 +321,8 @@ export const BOT = 0;  // (no player has this id: the server's start at 1, and o
 export const botAt = () => botLevel(setup.bot ?? 5);
 const botsPlay = () => !!gameById(setup.gameId)?.bot;
 // Who is down to play, in throwing order: the computer only in a game it can play.
-// Aussie Rules keeps each bot's chosen level in a distinct setup seat until the match starts.
-const BOT_SEAT = /^bot-seat:(\d+):(\d+)$/;
+// Read the old Auto suffix too. New seats store just a stable number and level.
+const BOT_SEAT = /^bot-seat:(\d+):(\d+)(?::auto)?$/;
 export const botSeatInfo = id => {
   const found = typeof id === 'string' && BOT_SEAT.exec(id);
   return found ? { number: +found[1], level: botLevel(+found[2]).level } : null;
@@ -473,8 +474,21 @@ export function saveSettings() { data.saveSetting('settings', settings); data.sy
 export function guestGameWon(s) {
   countGuestGame({ account, store, match, s, send: body => call('/api/guest/game', 'POST', body).catch(() => {}) });
 }
-export function queueSync() {
+export function queueSync(state) {
   if (!match?.id) return;
+  if (match.gameId === 'levelcheck' && match.opts.groupRanking && !match.rankingSaved) {
+    state ??= compute(match);
+    if (state.winner != null) {
+      const updates = rankingUpdates(match.playerIds, state);
+      settings.levelChecks = { ...settings.levelChecks, ...updates };
+      data.saveSetting('settings', settings);
+      match.rankingSaved = true;
+      if (match.opts.fromBalance && match.playerIds.every(id => updates[id])) {
+        applyBalance(match.opts.balanceAction);
+        data.saveSetting('setup', setup);
+      }
+    }
+  }
   match.seq = (match.seq || 0) + 1;
   store.set('match', match);
   if (match.online) return;
@@ -513,6 +527,11 @@ function synced({ remapped, pulled, sent, tournaments }) {
       if (results.some(r => r.pid === old)) store.set(key, results.map(r => r.pid === old ? { ...r, pid: id } : r));
     }
     if (statsView.player === old) statsView.player = id;
+    if (settings.levelChecks?.[old]) {
+      settings.levelChecks = { ...settings.levelChecks, [id]: settings.levelChecks[old] };
+      delete settings.levelChecks[old];
+      saveSettings();
+    }
     if (settings.flags?.[old]) {
       settings.flags = { ...settings.flags, [id]: settings.flags[old] };
       delete settings.flags[old];
@@ -1570,6 +1589,12 @@ $app.addEventListener('click', e => {
     menu.gameGroup = null;
     return renderHome();
   }
+  if (d.act === 'balance-game') {
+    menu.balanceOpen = !menu.balanceOpen;
+    menu.optHelp = null;
+    renderHome();
+    return $app.querySelector('[data-act="balance-game"]')?.focus({ preventScroll: true });
+  }
   if (d.act === 'homedetails') {
     menu.detailsOpen = !menu.detailsOpen;
     return renderHome();
@@ -1578,6 +1603,7 @@ $app.addEventListener('click', e => {
     // chosen: on to the next step, or to the players when nobody is down to play
     const g = gameById(d.game);
     const tab = tabOfGame(g);
+    menu.balanceOpen = false;
     menu.teamSlot = null;
     if (!multiBots({ ...setup, gameId: d.game })) setup.players = setup.players.filter(id => !isBotSeat(id));
     selectSetupGame(setup, d.game);
@@ -1618,6 +1644,14 @@ $app.addEventListener('click', e => {
     renderHome();
     return $app.querySelector(`[data-opthelp="${d.opthelp}"]`)?.focus({ preventScroll: true });  // (drawn again: the keyboard stays on it)
   }
+  if (d.act === 'match-bots' || d.act === 'balance-teams') return requestBalance(d.act, ids =>
+    confirmNewGame(() => startMatch('start', {
+      gameId: 'levelcheck', ids, opts: { groupRanking: true, fromBalance: true, balanceAction: d.act },
+    })), () => {
+      applyBalance(d.act);
+      saveSetup();
+      return renderHome();
+    });
   if (d.botseatlevel && d.step) {
     const changed = stepBotSeat(d.botseatlevel, +d.step);
     if (changed && changed !== d.botseatlevel) { saveSetup(); renderHome(); }
@@ -1640,7 +1674,11 @@ $app.addEventListener('click', e => {
     if (!setup.doubles && !multiBots(setup)) {
       const bot = setup.players.find(isBotSeat);
       setup.players = setup.players.filter(id => !isBotSeat(id));
-      if (bot && setup.players.length === 1) setup.players.push(BOT);
+      if (bot && setup.players.length === 1) {
+        const seat = botSeatInfo(bot);
+        setup.bot = seat.level;
+        setup.players.push(BOT);
+      }
     }
     saveSetup();
     return renderHome();
@@ -1648,7 +1686,13 @@ $app.addEventListener('click', e => {
   if (teamSetup(setup) && d.teamSlot != null) return arrangeTeam(menu.teamSlot, +d.teamSlot);
   if (teamSetup(setup) && d.act === 'fill-team') {
     if (seats().length && seats().length < 4) {
-      while (setup.players.length < 4) addToLineup(makeBotSeat(botAt().level));
+      const added = [];
+      while (setup.players.length < 4) {
+        const id = makeBotSeat(5);
+        added.push(id);
+        addToLineup(id);
+      }
+      matchBotLevels(added);
       saveSetup();
     }
     return renderHome();
@@ -1662,7 +1706,9 @@ $app.addEventListener('click', e => {
   }
   if (d.act === 'addbot') {
     if (multiBots(setup) && seats().length < (teamSetup(setup) ? 4 : MAX_PLAYERS)) {
-      addToLineup(makeBotSeat(botAt().level));
+      const id = makeBotSeat(5);
+      addToLineup(id);
+      matchBotLevels([id]);
       saveSetup();
       renderHome();
     }
@@ -1695,7 +1741,10 @@ $app.addEventListener('click', e => {
     } else if (at >= 0) {
       delete setup.teamPositions;
       setup.players.splice(at, 1);
-    } else if (seats().length < (teamSetup(setup) ? 4 : MAX_PLAYERS)) addToLineup(id);
+    } else if (seats().length < (teamSetup(setup) ? 4 : MAX_PLAYERS)) {
+      addToLineup(id);
+      if (id === BOT) matchBotLevels([id]);
+    }
     saveSetup();
     renderHome();
     // the Bot level row is drawn just under the chips: on a tablet the menu scrolls, so bring it into view
@@ -1779,8 +1828,7 @@ $app.addEventListener('click', e => {
   if (d.botpullwait) { settings.botPullWait = d.botpullwait === 'on'; saveSettings(); return keepFocus(renderSettings, focusSelectorFor(b)); }
   if (d.autostart) return setAutoStart(d.autostart === 'on');
   if (d.autolowacc) return setAutoLowAcc(d.autolowacc === 'on');
-  if (d.botlevel) { setup.bot = botLevel(botAt().level + +d.botlevel).level; setup.botAuto = false; saveSetup(); return renderHome(); }
-  if (d.act === 'botsuggest') { setup.botAuto = true; followSuggestion(); saveSetup(); return renderHome(); }
+  if (d.botlevel) { setup.bot = botLevel(botAt().level + +d.botlevel).level; saveSetup(); return renderHome(); }
   if (d.act === 'voicetest') return voice.say(t('One hundred and eighty'));  // the chosen voice, Sound on or off
   if (d.voice) {
     settings.voice = d.voice === 'on';
@@ -1872,7 +1920,20 @@ $app.addEventListener('click', e => {
     case 'start':
     case 'rematch':
       cleanSetup();
+      if (setup.gameId === 'levelcheck') {
+        const ids = rankingLineup();
+        if (!ids.length) return;
+        return confirmNewGame(() => startMatch('start', { gameId: 'levelcheck', ids, opts: { groupRanking: true } }));
+      }
       return confirmNewGame(() => (seats().length > 1 ? askFirst(d.act, homePlay()) : startMatch(d.act, homePlay())));
+    case 'ranking-continue':
+      if (match?.gameId !== 'levelcheck' || compute(match).winner == null) return;
+      if (match.opts.fromBalance) returnToBalance();
+      else renderHome();
+      return mark();
+    case 'ranking-retry':
+      avgAsked.clear();
+      return renderHome();
     case 'practice-share':
       return shareChallenge(Number(d.score), account.hosted ? location.origin : 'https://app.dartssam.co.uk');
     case 'feature-tour': return featureTour();

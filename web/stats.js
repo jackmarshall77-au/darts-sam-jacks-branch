@@ -55,7 +55,7 @@ export function visitsOf(m) {
 // the history belongs to (m.me): first says they had the throw, won that they
 // took the leg.
 export function x01Legs(m) {
-  const start = m.opts.start ?? 501, dbl = m.opts.out !== 'straight';
+  const start = m.opts?.start ?? 501, dbl = m.opts?.out !== 'straight';
   const legs = [];
   let leg = null, left, no;
   for (const v of visitsOf(m)) {
@@ -123,6 +123,18 @@ export function x01Stats(matches, start = null) {
     first9: avg3(sum(legs, l => l.ninePoints), sum(legs, l => l.nineDarts)),
     coHit: sum(list, d => d.hit), coDarts: sum(list, d => d.darts),
   };
+}
+
+// Only comparable, completed legs inform an opponent recommendation.
+// A loss still counts, up to the visit on which the other player won.
+export function assess501(matches) {
+  const legs = matches.filter(m => m.game === 'x01' && (m.opts?.start ?? 501) === 501
+      && (m.opts?.in ?? 'straight') === 'straight' && (m.opts?.out ?? 'double') === 'double'
+      && !m.opts?.maxDarts && !m.opts?.practice)
+    .flatMap(x01Legs).filter(l => l.finished && l.darts > 0);
+  const darts = sum(legs, l => l.darts);
+  if (!darts) return null;
+  return { average: avg3(sum(legs, l => l.points), darts), darts, legs: legs.length };
 }
 
 // ---------- sets of darts side by side ----------

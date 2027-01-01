@@ -1914,7 +1914,7 @@ html.t-dark-blue {
   .t-dark-blue #app .team-pairs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr)); }
 }
 .t-dark-blue #app .picked-player-meta { overflow-wrap: anywhere; }
-.t-dark-blue #app .picked-player-actions button:not(:hover, :focus-visible) { border-color: transparent; }
+.t-dark-blue #app .picked-player-actions button:not(.opt-q, :hover, :focus-visible) { border-color: transparent; }
 .t-dark-blue #app .home-body .step-head { background: var(--panel); border-color: var(--s-hair); }
 .t-dark-blue #app .home-body .step.open .step-head { border-color: var(--night-edge); }
 .t-dark-blue #app .home-body .step-head b { font-size: 17px; }

@@ -443,7 +443,7 @@ function createWizardHtml() {
     ...GAMES.filter(g => g.kind === 'match'),
     ...(arcadeEnabled() ? GAMES.filter(g => g.kind === 'arcade') : []),
   ];
-  const moreGames = GAMES.filter(g => g.kind === 'training');
+  const moreGames = GAMES.filter(g => g.kind === 'training' && !g.localOnly);
   const moreOpen = onlineView.showMoreGames;
   const cardHtml = g => `<button type="button" class="game-card ${g.id === game.id ? 'on' : ''}" data-act="online-game" data-game="${g.id}" aria-pressed="${g.id === game.id}">
     <b>${esc(t(g.name))}</b>

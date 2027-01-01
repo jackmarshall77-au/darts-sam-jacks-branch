@@ -338,3 +338,109 @@ test('Sports setup keeps individual golf settings separate and shows only releva
   On.renderHome();
   assert.doesNotMatch(app.$app.innerHTML, /data-opt="goalDouble"/);
 });
+
+test('matching uses saved ratings once and leaves manual levels alone on redraw', () => {
+  fresh();
+  Object.assign(app.setup, { gameId: 'x01', players: [1, 2], doubles: false, opts: {} });
+  Object.assign(On.menu, { tab: 'matches', gameGroup: null, optHelp: null });
+  app.settings.levelChecks = { 1: { level: 8, manual: true } };
+  try {
+    On.renderHome();
+    assert.doesNotMatch(app.$app.innerHTML, /human-level|data-playerlevel|Unranked|data-botauto/);
+    assert.doesNotMatch(app.$app.innerHTML, /data-playerlevel/);
+    app.setup.players.push(app.BOT);
+    On.matchBotLevels([app.BOT]);
+    On.renderHome();
+    assert.equal(app.setup.bot, 8);
+    assert.match(app.$app.innerHTML, /data-act="balance-game" aria-expanded="false"/);
+    assert.match(app.$app.innerHTML, /data-botlevel="1"/);
+    assert.doesNotMatch(app.$app.innerHTML, /human-level|data-botauto|Approx\. 44/);
+    On.menu.balanceOpen = true;
+    On.renderHome();
+    assert.match(app.$app.innerHTML, /data-act="balance-game" aria-expanded="true"/);
+    assert.match(app.$app.innerHTML, /data-act="match-bots"/);
+    assert.match(app.$app.innerHTML, /human-level/);
+    assert.doesNotMatch(app.$app.innerHTML, /data-botauto/);
+    app.setup.bot = 2;
+    app.settings.levelChecks[1].level = 6;
+    On.renderHome();
+    assert.equal(app.setup.bot, 2);
+    On.matchBotLevels();
+    assert.equal(app.setup.bot, 6);
+  } finally {
+    delete app.settings.levelChecks;
+    On.menu.balanceOpen = false;
+    On.menu.optHelp = null;
+  }
+});
+
+test('Match prompts only for missing rankings, then applies directly for rated groups', () => {
+  fresh();
+  const original = globalThis.document;
+  const previous = app.screen;
+  const cancel = {};
+  const dialog = { setAttribute() {}, querySelector: () => cancel, showModal() {}, close() {} };
+  globalThis.document = { ...original, createElement: () => dialog, body: { appendChild() {} } };
+  Object.assign(app.setup, { gameId: 'x01', players: [-1, app.BOT, -2, -3], doubles: false, opts: {}, bot: 7 });
+  app.settings.levelChecks = { '-2': { level: 4, darts: 15 } };
+  Object.assign(On.menu, { tab: 'matches', gameGroup: null, balanceOpen: true });
+  app.setScreen('home');
+  try {
+    const launches = [];
+    let applied = 0;
+    const request = () => On.requestBalance('match-bots', ids => launches.push(ids), () => applied++);
+    On.renderHome();
+    assert.doesNotMatch(app.$app.innerHTML, /data-playerlevel|data-act="quick-rank"/);
+    const before = structuredClone(app.setup);
+    request();
+    assert.match(dialog.innerHTML, /2 players need rankings/);
+    assert.match(dialog.innerHTML, /4 minutes/);
+    assert.doesNotMatch(dialog.innerHTML, /checkbox/);
+    cancel.onclick();
+    assert.deepEqual(launches, []);
+    request();
+    dialog.onsubmit({ preventDefault() {} });
+    assert.deepEqual(launches, [[-1, -3]]);
+    assert.deepEqual(app.setup, before);
+    app.settings.levelChecks[-1] = { level: 3, darts: 15 };
+    request();
+    assert.match(dialog.innerHTML, /1 player needs a ranking/);
+    assert.equal(applied, 0);
+    app.settings.levelChecks[-3] = { level: 6, darts: 15 };
+    request();
+    assert.equal(applied, 1);
+  } finally {
+    app.setScreen(previous);
+    globalThis.document = original;
+    delete app.settings.levelChecks;
+    On.menu.balanceOpen = false;
+  }
+});
+
+test('Balance teams pairs four humans once, keeps tied sides and leaves incomplete teams alone', () => {
+  fresh();
+  Object.assign(app.setup, { gameId: 'football-soccer', players: [-1, -2, -3, -4], doubles: true, opts: {} });
+  app.settings.levelChecks = Object.fromEntries([2, 3, 7, 8].map((level, i) => [-i - 1, { level, darts: 15 }]));
+  On.menu.balanceOpen = true;
+  try {
+    On.renderHome();
+    assert.match(app.$app.innerHTML, /data-act="balance-teams"/);
+    assert.doesNotMatch(app.$app.innerHTML, /data-act="match-bots"/);
+    On.requestBalance('balance-teams', () => assert.fail('all ranked'), () => On.applyBalance('balance-teams'));
+    assert.deepEqual(app.setup.players, [-1, -4, -3, -2]);
+    On.renderHome();
+    assert.match(app.$app.innerHTML, /already the closest match/);
+    for (const rating of Object.values(app.settings.levelChecks)) rating.level = 5;
+    On.applyBalance('balance-teams');
+    assert.deepEqual(app.setup.players, [-1, -4, -3, -2]);
+    app.setup.players.pop();
+    On.renderHome();
+    assert.doesNotMatch(app.$app.innerHTML, /data-act="balance-teams"/);
+    On.applyBalance('balance-teams');
+    assert.deepEqual(app.setup.players, [-1, -4, -3]);
+  } finally {
+    delete app.settings.levelChecks;
+    On.menu.balanceOpen = false;
+    app.setup.doubles = false;
+  }
+});
