@@ -49,9 +49,45 @@ def sent_by_sharer(tmp, linked):
     return asked
 
 
+def stop_during_round(tmp):
+    """Opt out while a request is in flight, without relying on thread timing."""
+    db.init(str(tmp / "stop.db"))
+    me = db.player_named("Me")
+    asked = []
+    sent = tmp / "stop.json"
+
+    def call(url, token, method, body=None):
+        asked.append(method)
+        if method == "POST":
+            worker.stop()
+            db.save_match("after", game(1, [me]))
+        return 200, {}
+
+    worker = share.Sharer("http://x", "tok", sent, dict, call=call)
+    worker.once()
+    assert asked == ["POST"], asked
+    assert not share._read(sent)
+
+    # Stopping during a batch must also prevent the next transfer.
+    db.save_match("second", game(1, [me]))
+    asked.clear()
+
+    def stop_at_first_put(url, token, method, body=None):
+        asked.append(method)
+        if method == "PUT":
+            worker.stop()
+        return 200, {}
+
+    worker = share.Sharer("http://x", "tok", sent, dict, call=stop_at_first_put)
+    worker.once()
+    assert asked == ["POST", "PUT"], asked
+    assert len(share._read(sent)) == 1
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        stop_during_round(tmp)
         got = [m for m, _ in sent_by_sharer(tmp, False)]
         assert got.count("PUT") == 1, got  # the stand-in's game is never sent
         (tmp / "sent.json").unlink()

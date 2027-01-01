@@ -1,6 +1,7 @@
 {
   "version": "2.12",
   "unreleased": [
+    "Turning off sharing now stops the background worker from picking up more games during its current round. An upload already in progress may finish.",
     "Balance game uses your 501 history or a short Quick Ranking drill to match bot levels and arrange evenly matched teams in World of Sports.",
     "Video replay keeps Save video and Back to game in view, even in a short window. After you request a download, the replay shows the filename to look for in your browser’s downloads.",
     "The camera ring beside the board shows which camera needs attention and confirms when darts are removed. Tap it for camera details.",

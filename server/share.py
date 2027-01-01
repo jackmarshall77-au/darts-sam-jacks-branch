@@ -76,17 +76,23 @@ class Sharer:
         self._stop = threading.Event()
 
     def _ask(self, method: str, path: str, body=None) -> int:
+        # Opting out can interrupt a round between any two requests.
+        if self._stop.is_set():
+            raise _EndRound
         status, _ = self.call(self.host + path, self.token, method, body)
         if status == 401:  # the site has deleted what we sent, token and all
             self.token = self._said = None
             forget(self.sent_file)
             if not self._stop.is_set():
                 self.on_token(None)
-            raise _Forgotten
+            raise _EndRound
         return status
 
     def register(self) -> bool:
-        status, answer = self.call(self.host + "/api/install", None, "POST", self.hello())
+        hello = self.hello()
+        if self._stop.is_set():
+            return False
+        status, answer = self.call(self.host + "/api/install", None, "POST", hello)
         token = answer.get("token") if status == 200 else None
         if not isinstance(token, str) or self._stop.is_set():
             return False
@@ -96,14 +102,15 @@ class Sharer:
 
     def once(self):
         """One round. OSError: the site was not reached; what is owed waits."""
-        if not self.token and not self.register():
+        if self._stop.is_set() or (not self.token and not self.register()):
             return
         try:
             said = self.hello()
             if said != self._said and self._ask("POST", "/api/install/hello", said) == 200:
                 self._said = said
-            self._games()
-        except _Forgotten:
+            if not self._stop.is_set():
+                self._games()
+        except _EndRound:
             pass
 
     def _games(self):
@@ -147,7 +154,7 @@ class Sharer:
         self._stop.set()
 
 
-class _Forgotten(Exception):
+class _EndRound(Exception):
     pass
 
 
