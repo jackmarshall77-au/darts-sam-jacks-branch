@@ -312,12 +312,17 @@ When an autonomous agent picks up work from this roadmap:
 
 See the [collection roadmap and design checks](docs/world-of-sports-roadmap.md) for the 30 December review, including the Midnight mockup comparison, real-board checks, playing-time estimates, named bots, Shuffle Play and World Tour. M9 navigation is deferred. Keep [regional game research](docs/regional-darts-roadmap.md) separate until a candidate is ready.
 
-### `WOS-01` — Next for World of Sports · Trial ghost markers
+### `WOS-02` — Playing time and playability
+
+- [x] A/B · [Seeded match runner and reports](docs/sports-simulation.md) for all ten sports and 501.
+- [x] C · [Compare scenarios in the offline dashboard](docs/sports-simulation.md#developer-dashboard), including participation and finish conditions.
+- [ ] D · Measure human throwing, collection, recap and handoff times on a real board.
+- [ ] E · Show calibrated ranges during game selection and setup.
+
+### `WOS-01` — Ghost markers implemented, real-board checks pending
 
 - [ ] Playtest whether seeing the previous player's hits helps players compare their throws without obscuring the target.
-- Keep the board empty at handoff. In the trial, show the previous player's darts only after the new player's first dart lands.
-- Start with unlabelled grey markers at half size and 30% opacity. Keep current darts and target highlights prominent.
-- Compare the trial with a clear board in Golf and Curling. Clear comparisons when the hole, end or target changes. Check undo, bot turns and TV views before deciding whether to offer the feature.
+- Compare the View toggle on and off in Golf and Curling, where it defaults on. Check handoffs, changed targets, undo, bot turns and TV views.
 
 ### `CAM-01` — Real-Board Camera Knock Test & Threshold Tuning
 - **Status:** `[ ]`

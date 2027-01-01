@@ -1,0 +1,212 @@
+﻿<!doctype html>
+<!-- Darts S.A.M. Copyright (C) 2026 Sam Cramphorn. Free software under the GNU
+AGPL v3: see LICENSE and NOTICE, or https://github.com/SonicSamShop/darts-sam
+SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World of Sports · Bot trials</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b111b;color:#e9f0fb;font:15px/1.45 system-ui;font-variant-numeric:tabular-nums}
+main{max-width:1640px;margin:auto;padding:clamp(14px,3vw,48px)}
+header,nav,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,3vw,40px);letter-spacing:-.04em}h2{font-size:19px}
+small,label,th,p,dt{color:#a8b8cd;font-size:13px}small{display:block}
+.kicker{color:#57e1c6;text-transform:uppercase;font-size:12px;font-weight:700;letter-spacing:.14em}
+button,select{color:inherit;background:#192638;border:1px solid #34465b;border-radius:7px;padding:9px 13px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#57e1c6}button:focus-visible,select:focus-visible{outline:3px solid #ffca78}
+.primary{color:#082525;background:#57e1c6;font-weight:650}
+nav{justify-content:flex-start;margin:22px 0 16px}
+select{display:block;color:#edf4ff;font-size:14px;margin-top:4px;max-width:100%}
+#stats{display:flex;gap:12px 32px;flex-wrap:wrap;border-block:1px solid #293646;padding:15px 0;margin-bottom:22px}
+#stats strong{font-size:23px;margin-right:6px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:20px;align-items:start}
+section,aside{background:#101a28;border:1px solid #263446;border-radius:12px;overflow:hidden}
+section>.flex,aside{padding:18px}
+.scroll{overflow:auto;max-height:68vh}
+table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}
+th{position:sticky;top:0;background:#1a283b;z-index:1;font-weight:500}
+td,th{padding:12px 10px;border-bottom:1px solid #243246;white-space:nowrap}
+td:first-child,th:first-child{text-align:left;padding-left:17px}
+td:first-child small{max-width:230px;white-space:normal;overflow-wrap:anywhere}
+td:last-child,th:last-child{padding-right:17px}
+td button{padding:0;border:none;background:none;text-align:left;font-weight:600}
+tbody tr{cursor:pointer}tbody tr:hover{background:#19283b}
+tr.active{background:#16343e;box-shadow:inset 3px 0 #57e1c6}
+.track{position:relative;height:4px;background:#2a3c51;min-width:92px;border-radius:5px}
+.track span,.track i{position:absolute;border-radius:5px;background:#48c9be;height:100%}
+.track i{width:4px;height:14px;top:-5px;background:white}
+.warn{color:#ffbd75}.accent{color:#57e1c6}
+dl{margin:12px 0 0}dl>div{display:flex;align-items:baseline;gap:12px;justify-content:space-between;padding:6px 0;border-bottom:1px solid #263446}
+dd{margin:0;text-align:right;font-size:14px;overflow-wrap:anywhere;max-width:60%}
+aside p{margin:5px 0 14px;overflow-wrap:anywhere}
+aside h2{margin-top:6px}
+aside .kicker{margin-top:16px}
+aside button{font-size:13px}
+footer{margin-top:18px;max-width:980px}
+#notice{color:#ffca78;margin-top:8px}
+@media(max-width:1100px){.grid{grid-template-columns:1fr}.scroll{max-height:52vh}aside{scroll-margin:12px}}
+@media(max-width:650px){nav label{width:46%}select{width:100%}td:first-child small{max-width:140px}#stats{gap:8px 16px}#stats strong{font-size:18px}}
+</style>
+<main>
+<header><div><div class="kicker">Darts S.A.M. &nbsp; / &nbsp; Developer tools</div>
+<h1>World of Sports <span class="accent">·</span> Bot trials</h1></div>
+<div class="flex"><input hidden type="file" id="file" accept=".json">
+<button id="load">Add trials JSON</button><button class="primary" id="save">Export visible CSV</button></div></header>
+<p id="notice" role="status"></p>
+<nav aria-label="Scenario filters">
+<label>Game<select id="game"></select></label>
+<label>Bot level<select id="level"></select></label>
+<label>Format<select id="format"></select></label>
+<label>Measure<select id="metric"><option>Darts</option><option>Visits</option><option>Model seconds</option></select></label>
+<label>Sort by<select id="sort"><option>Game</option><option>Longest median</option><option>Shortest median</option><option>Most draws %</option><option>Most scoreless %</option><option>Idle players</option><option>Stalls</option></select></label>
+<button id="reset">Reset filters</button>
+</nav>
+<div id="stats" aria-live="polite"></div>
+<div class="grid">
+<section>
+<div class="flex"><h2 id="heading"></h2><p>Teal shows P10–P90 · White marks the median</p></div>
+<div class="scroll">
+<table><thead><tr><th>Scenario</th><th>Level</th><th>Range</th><th>Median</th><th>Opener wins</th><th>Draws</th><th>Scoreless visits</th></tr></thead>
+<tbody id="rows"></tbody></table>
+</div>
+</section>
+<aside id="detail" aria-label="Scenario details"></aside>
+</div>
+<footer><p>Select a scenario to inspect its results. Pin it to compare across filters. All rates exclude stalled matches. Opening wins include draws in the denominator. Scoreless visits use sport-specific measures. Curling tracks blank ends instead.</p>
+<p>Model seconds cover bot actions only. Human throwing, dart collection, calibration and recaps require separate measurement.</p></footer>
+</main>
+<script type="module">
+/* REPORT_MODULE */
+const results = /* RESULTS */[];
+const el = id => document.getElementById(id);
+const escape = x => String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const names = { x01:'501 / X01', 'football-soccer':'Football', petanque:'Pétanque' };
+const title = r => names[r.game] ?? r.game.replaceAll('-', ' ').replace(/\b\w/g, x => x.toUpperCase());
+const rules = r => [r['team mode'], r['changes from default']].filter(Boolean).join(' · ') || r.scenario;
+const label = r => title(r) + ' · L' + r['bot level'] + ' · ' + rules(r) + ' · ' + r.players + ' players';
+const percent = (n,d) => d ? +(100*n/d).toFixed(1) : null;
+const pct = n => n == null ? '—' : n + '%';
+let visible = [], selected, pinned;
+const filters = {game:'All games',level:'All levels',format:'All formats'};
+const key = {game:'game',level:'bot level',format:'scenario'};
+function populate() {
+  for (const [id, prompt] of Object.entries(filters)) {
+    const values = [...new Set(results.map(r => String(r[key[id]])))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+    el(id).replaceChildren(new Option(prompt,''));
+    for (const v of values) el(id).add(new Option(id === 'game' ? title({game:v}) : v,v));
+  }
+}
+function range(r) {
+  const unit = el('metric').value.toLowerCase();
+  return unit === 'model seconds' ? ['p10','median','p90'].map(k=>r[unit+' '+k])
+    : ['10th percentile','lower median','90th percentile'].map(k=>r[k+' '+unit]);
+}
+function show() {
+  visible = results.filter(r=>Object.keys(filters).every(id=>!el(id).value || String(r[key[id]])===el(id).value));
+  const sort = el('sort').selectedIndex;
+  const score = r => [0,range(r)[1],range(r)[1],percent(r.draws,r.completed),r['scoreless visit %'],
+    r['games with an idle player'],r.stalled][sort];
+  visible.sort((a,b)=>{
+    const x=score(a), y=score(b);
+    return (x==null)-(y==null) || (sort===2?x-y:y-x) || title(a).localeCompare(title(b))
+      || String(a['bot level']).localeCompare(String(b['bot level']),'en',{numeric:true});
+  });
+  if (!visible.includes(selected)) selected=visible[0];
+  const total = k=>visible.reduce((n,r)=>n+r[k],0);
+  el('stats').innerHTML = Object.entries({Scenarios:visible.length,Matches:total('matches'),Completed:total('completed'),
+    Draws:total('draws'),'Matches with idle players':total('games with an idle player'),Stalled:total('stalled')})
+    .map(([k,n])=>'<p><strong class="'+(n && ['Matches with idle players','Stalled'].includes(k)?'warn':'accent')+'">'+n.toLocaleString('en')+'</strong>'+k+'</p>').join('');
+  el('heading').textContent=el('metric').value+' per match';
+  el('save').disabled=!visible.length;
+  const max = Math.max(1,...visible.map(r=>range(r)[2]));
+  el('rows').innerHTML=visible.map((r,i)=>{
+    const [lo,mid,hi]=range(r);
+    const idle=r['games with an idle player'];
+    return `<tr data-i="${i}" class="${selected===r?'active':''}">
+      <td><button>${escape(title(r))}<small>${escape(rules(r))} · ${r.players}P</small></button>
+      <small class="warn">${idle?idle+' idle matches ':''}${r.stalled?r.stalled+' stalled':''}</small></td>
+      <td>${escape(r['bot level'])}</td>
+      <td>${mid==null?'—':`<div class="track"><span style="left:${100*lo/max}%;width:${100*(hi-lo)/max}%"></span><i style="left:${100*mid/max}%"></i></div><small>${lo} – ${hi}</small>`}</td>
+      <td><b>${mid??'—'}</b></td><td>${pct(r['opening win % of completed'])}</td>
+      <td>${pct(percent(r.draws,r.completed))}</td><td>${pct(r['scoreless visit %'])}</td></tr>`;
+  }).join('') || '<tr><td colspan="7">No scenarios match. Try another level or format.</td></tr>';
+  detail();
+}
+function detail() {
+  const r=selected, panel=el('detail');
+  if (!r) { panel.textContent='No match selected'; return; }
+  const row = (k,v) => v==null?'':`<div><dt>${escape(k)}</dt><dd>${escape(v)}</dd></div>`;
+  const section = (name,items)=>`<div class="kicker">${name}</div><dl>${items.map(pair=>row(...pair)).join('')}</dl>`;
+  const comparison = pinned && pinned!==r ? section('Selected vs pinned',[
+    ['Median '+el('metric').value.toLowerCase(),[range(r)[1],range(pinned)[1]]],
+    ['Draw rate',[r,pinned].map(x=>pct(percent(x.draws,x.completed)))],
+    ['Opener wins',[r,pinned].map(x=>pct(x['opening win % of completed']))],
+    ['Scoreless visits',[r,pinned].map(x=>pct(x['scoreless visit %']))],
+    ['Idle matches',[r,pinned].map(x=>pct(percent(x['games with an idle player'],x.completed)))],
+  ].map(([k,v])=>[k,v.map(x=>x??'—').join(' vs ')])) : '';
+  const special=Object.entries(r).filter(([k,v])=>v!=null && (k.includes(' (') || k.startsWith('baseball ') || k==='wickets taken'));
+  panel.innerHTML=`<div class="flex"><b class="accent">Scenario details</b><button id="pin">${pinned?'Unpin':'Pin for comparison'}</button></div>
+    <h2>${escape(title(r))} · L${escape(r['bot level'])}</h2>
+    <p>${escape(rules(r))} · ${r.players} players · Seed ${r.seed} · ${r.matches} matches</p>
+    ${pinned?'<small class="accent">Pinned · '+escape(label(pinned))+' · Seed '+pinned.seed+'</small>':''}
+    ${comparison}
+    ${section('Match length', [['Median darts',r['lower median darts']],['Median visits',r['lower median visits']],
+      ['Median model seconds',r['model seconds median']],['First / later action (ms)',r.firstMs+' / '+r.dartMs]])}
+    ${section('Outcomes', [['Completed',r.completed],['Wins by side',r['wins by side']],['Draws',r.draws],
+      ['Comebacks / eligible wins',r.comebacks+' / '+r['eligible wins']],['Median winning margin',r['median winning margin']],
+      ...special.map(([k,v])=>[k.split(' (')[0],v]),['Stalled',r.stalled],['First stalled seed',r['first stalled seed']],['Visit cap',r.cap]])}
+    ${section('Participation · all completed matches', [['Matches with idle players',r['games with an idle player']],
+      ...r['darts by seat'].split('/').map((n,i)=>['Seat '+(i+1),n+' darts · '+r['visits by seat'].split('/')[i]+' visits'])])}`;
+  el('pin').onclick=()=>{pinned=pinned?null:selected;detail();};
+}
+el('rows').onclick=e=>{
+  const tr=e.target.closest('tr[data-i]');
+  if (!tr) return;
+  selected=visible[tr.dataset.i];
+  document.querySelector('tr.active')?.classList.remove('active');
+  tr.classList.add('active');
+  detail();
+  if (matchMedia('(max-width:1100px)').matches) el('detail').scrollIntoView();
+};
+document.querySelector('nav').onchange=show;
+el('reset').onclick=()=>{
+  for (const s of document.querySelectorAll('select')) s.selectedIndex=0;
+  show();
+};
+el('save').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv(visible)],{type:'text/csv'}));
+  a.download='sports-comparison.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+el('load').onclick=()=>el('file').click();
+el('file').onchange=async e=>{
+  const file=e.target.files[0];
+  if (!file) return;
+  try {
+    const data=JSON.parse(await file.text());
+    if (!Array.isArray(data) || !data.length) throw Error();
+    const added=data.map(({config:c,trials:t})=>{
+      if (!Array.isArray(t) || !t.length || typeof c.game!=='string' ||
+          ![c.seed,c.cap,c.firstMs,c.dartMs,...c.levels].every(Number.isSafeInteger) ||
+          !t.every(x=>Number.isSafeInteger(x.seed) && Number.isSafeInteger(x.visits) &&
+            Number.isFinite(x.elapsed) && x.darts.every(Number.isSafeInteger) && x.turns.every(Number.isSafeInteger))) throw Error();
+      return report(c,t);
+    });
+    results.push(...added);
+    populate();
+    selected=added[0];
+    show();
+    el('notice').textContent='Added '+added.length+' scenarios from '+file.name+'. Reload to restore the original data.';
+  } catch {
+    el('notice').textContent='Unable to load this file. Choose JSON generated by sports-sim.mjs --json.';
+  }
+  e.target.value='';
+};
+populate();
+show();
+</script>
+</html>

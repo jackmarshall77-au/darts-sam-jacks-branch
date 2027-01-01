@@ -1,0 +1,92 @@
+﻿<!doctype html>
+<!-- Darts S.A.M. Copyright (C) 2026 Sam Cramphorn. Free software under the GNU
+AGPL v3: see LICENSE and NOTICE, or https://github.com/SonicSamShop/darts-sam
+SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Even Match · 501</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b111b;color:#edf4ff;font:15px/1.45 system-ui;font-variant-numeric:tabular-nums}
+main{max-width:1600px;margin:auto;padding:clamp(12px,3vw,44px)}
+header,nav{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0 0 10px}h1{letter-spacing:-.04em;font-size:36px}h2{font-size:21px}
+b{color:#63dfc8}p,small,dt{color:#afc1d8}p{max-width:88ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:18px;margin:18px 0}
+section,aside{padding:16px;border-radius:12px;border:1px solid #283549;background:#101a28}
+section{min-width:0}.scroll{overflow:auto;margin:12px 0}
+table{width:100%;border-spacing:3px;font-size:13px;text-align:center}
+th{padding:6px;color:#b7c6db;background:#182639;position:sticky;left:0}
+td{padding:0}
+button,select{font:inherit;color:inherit;background:#192b40;border:1px solid #34475e;padding:8px;border-radius:5px;cursor:pointer}
+button{width:100%;min-width:42px;padding:9px 2px;border:0}
+button:hover,button[aria-pressed=true],:focus-visible{outline:2px solid white;outline-offset:-2px}
+.good{background:#15564e}.high{background:#774523}.low{background:#23364f}.equal{background:#443865}
+.legend{display:inline-block;padding:4px 7px;border-radius:4px;font-size:12px}
+dl{margin:4px 0 16px}dl div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #26384b;padding:5px 0}
+dd{margin:0;text-align:right}aside b{display:block;margin-bottom:4px}
+@media(max-width:1130px){.grid{grid-template-columns:1fr}section{padding:10px}aside{scroll-margin:8px}}
+</style>
+<main>
+<header><div><b>Darts S.A.M. &nbsp; / &nbsp; BAL-01B</b><h1>Even Match · 501</h1></div>
+<div><label>View <select id="view">
+<option value="win">Selected handicap</option><option value="baseline">Standard 501</option>
+<option value="scoreOnly">Proportional start</option><option value="finishOnly">Straight-out only</option>
+<option value="combined">Proportional + straight</option><option value="first">A starts</option>
+<option value="second">B starts</option><option value="min">One-level error · lowest</option>
+<option value="max">One-level error · highest</option></select></label></div></header>
+<p>Choose a pairing to see its trial settings. Each cell shows player A’s win rate. A is the row level and B is the column level. Purple marks equal-skill controls.</p>
+<div class="grid"><section>
+<nav><b id="summary"></b><div><span class="legend low">Below 35%</span> <span class="legend good">35–50%</span> <span class="legend high">Above 50%</span></div></nav>
+<div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+<small id="sample"></small>
+<p id="sensitivity"></p>
+</section><aside id="details" aria-live="polite"></aside></div>
+<p>Each simulated pair of throw sequences plays twice, once per starter. The same number of visits gives the leg to the starter. Selected settings come from a separate training sample. Treat results near a boundary as estimates.</p>
+<p>Proportional starts use the nearest odd score to 501 × A’s average ÷ B’s average, with a floor of 101. Straight-out applies only to A. The one-level views change one estimated level at a time while keeping both players’ true abilities fixed.</p>
+</main>
+<script>
+const data=/* DATA */null;
+const {rows,levels,seed,samples}=data;
+const get=id=>document.getElementById(id);
+const pct=x=>x==null?'—':(100*x).toFixed(1)+'%';
+const group=items=>'<dl>'+items.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>';
+let current=rows.find(r=>r.a===5&&r.b===8);
+get('head').innerHTML='<tr><th>A / B</th>'+levels.map((_,i)=>'<th>'+(i+1)+'</th>').join('')+'</tr>';
+get('sample').textContent=samples+' independent validation pairs per cell · Both starting orders · Seed '+seed;
+const inRange = rows.filter(r=>r.a!==r.b && r.win>=.35 && r.win<=.5);
+const stable = inRange.filter(r=>r.min>=.35 && r.max<=.5);
+get('sensitivity').textContent='Calibration check · '+stable.length+' of the '+inRange.length+
+  ' selected handicaps in range stay there under every valid one-level error. The matrix colours use unrounded rates.';
+function detail(){
+ const r=current;
+ get('details').innerHTML='<b>Selected handicap · L'+r.a+' vs L'+r.b+'</b><h2>'+r.start+' '+r.out+' vs '+r.other+' double</h2>'+
+ group([['Listed averages',levels[r.a-1]+' vs '+levels[r.b-1]],['A wins',pct(r.win)],['A starts / B starts',pct(r.first)+' / '+pct(r.second)],['A gets a finish',pct(r.chance)],['A takes 12+ darts after ≤40',pct(r.prolonged)],['Total visits per leg',r.visits.toFixed(1)]])+
+ '<b>Alternative rules · A wins</b>'+group([['Standard 501',pct(r.baseline)],['Proportional start',pct(r.scoreOnly)],['Straight-out only',pct(r.finishOnly)],['Proportional + straight',pct(r.combined)]])+
+ '<b>Estimate off by one · A wins</b>'+group([['A rated lower / higher',pct(r.aDown)+' / '+pct(r.aUp)],['B rated lower / higher',pct(r.bDown)+' / '+pct(r.bUp)],['Range under error',pct(r.min)+' – '+pct(r.max)]])+
+ '<small>A finish means a legal checkout was available with the darts in hand. Dashes mark levels outside the scale.</small>';
+}
+function render(){
+ const key=get('view').value;
+ const n=rows.filter(r=>r.a!==r.b&&r[key]>=.35&&r[key]<=.5).length;
+ get('summary').textContent=n+' of '+rows.filter(r=>r.a!==r.b).length+' unequal pairs in range';
+ get('body').innerHTML=levels.map((_,i)=>'<tr><th>'+(i+1)+'</th>'+levels.map((_,j)=>{
+   if(j<i)return '<td></td>';
+   const r=rows.find(x=>x.a===i+1&&x.b===j+1), v=r[key];
+   const colour=i===j?'equal':v<.35?'low':v>.5?'high':'good';
+   return '<td><button class="'+colour+'" aria-pressed="'+(r===current)+'" data-index="'+rows.indexOf(r)+'" title="L'+r.a+' vs L'+r.b+' · '+pct(v)+'">'+Math.round(v*100)+'%</button></td>';
+ }).join('')+'</tr>').join('');
+ detail();
+}
+get('view').onchange=render;
+get('body').onclick=e=>{
+ const button=e.target.closest('button');
+ if(!button)return;
+ get('body').querySelector('[aria-pressed=true]').setAttribute('aria-pressed','false');
+ button.setAttribute('aria-pressed','true');
+ current=rows[button.dataset.index];detail();
+ if(matchMedia('(max-width:1130px)').matches)get('details').scrollIntoView();
+};
+render();
+</script></html>

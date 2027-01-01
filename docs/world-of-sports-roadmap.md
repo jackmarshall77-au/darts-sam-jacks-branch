@@ -4,17 +4,33 @@ SPDX-License-Identifier: AGPL-3.0-only -->
 
 # World of Sports and Midnight
 
-Reviewed 30 December 2026 against the conversation and the branch through `920d118`. The [master roadmap](../ROADMAP.md#world-of-sports-and-midnight) lists the next feature trial. The order after that is proposed.
+Reviewed 30 December 2026. See the [master roadmap](../ROADMAP.md#world-of-sports-and-midnight) for current priorities.
 
 **Goal.** Someone who knows neither darts nor the sport should be able to choose a game, understand their first throw, see what changed and know who goes next. Keep local scoring conventions. Distinguish documented darts traditions from house rules and our own adaptations. Keep the [research register](regional-darts-roadmap.md) separate.
+
+## Live playtesting follow-up
+
+| Item | Implemented | Check on the board |
+| --- | --- | --- |
+| LP-01A | Individual dart editing during recaps | Correct an early dart during a recap and finish the visit. |
+| LP-01B | Selected-dart highlights and correction instructions | Check the selected score and marker point to the same dart. |
+| LP-01C | Sumo correction and progression regression tests | Correct a Sumo visit and check that play resumes. |
+| LP-02A | Snooker target choice | Check that all legal reds remain available without a suggested number. |
+| LP-02B | Baseball outer bull explanations | Compare a 25 under three-out and three-dart rules. |
+| LP-02C | Capped Bowling pinfall by default | Try a spare with one pin left and compare with Cap pinfall off. |
+| LP-03 | Halfway, closing and final stage cues in the progress row | Check ends 4, 6 and 8 on a large display. Race formats must not promise a fixed duration. |
+| LP-04 | Football celebration trial | Check tackles, consecutive goals, speech clarity, winning darts and muted play. |
+| LP-05 | Curling stones slide into the house in 690 ms | Check takeouts and the last stone before a change of end. |
+| LP-06 | Crowd responses across the collection | Try Aussie Rules goals, Baseball home runs, Bowling strikes and spares, Golf aces, Curling takeouts and three-point ends, English Cricket wickets and 100-run visits, Snooker blacks and breaks of 50 or 100, Sumo ring-outs and perfect Pétanque visits. Check that a win gets just one cheer. |
 
 ## Next decisions
 
 | Order | Work | How to decide | Relative effort |
 | --- | --- | --- | --- |
 | Before adding visual effects | Check the current build on the Linux camera rig and large display. | Establish a clear-board baseline. Record the build, screen, game, options and first confusing throw. | Small playtest |
-| WOS-01 | Trial ghost markers in Golf and Curling. | Keep only if comparison helps without suggesting the board is occupied. See the master entry for the exact trial. | Small prototype |
-| WOS-02 | Estimate playing time on selection and setup. | Can a beginner pick a game that fits the time available? Start with measured ranges for three contrasting games. | Medium |
+| WOS-01 | Check existing ghost markers on a real board. | Does comparison help without suggesting the board is occupied? | Small playtest |
+| WOS-02 | A–C implemented. Extend playability trials with BAL-01, then calibrate times on a real board. | Can a beginner pick a game that fits the time available? | Medium |
+| BAL-01 | [Even Match · 501 handicap trials](even-match-501.md). | When is a different start enough, and who needs checkout help? | Small experiment |
 | WOS-03 | Give bots stable names, countries and an unmistakable bot indicator. | Can players identify their teammate and opponents without relying on colour or flags? | Medium |
 | WOS-04 | Shuffle Play for one game. | Can a group start a suitable game and explain its settings before anyone throws? | Medium |
 | WOS-05 | World Tour using the same entry point. | Can the same group play several sports and understand the standings? | Large |
@@ -85,7 +101,13 @@ These are regression checks and open questions. Existing features should not be 
 
 ## Feature notes to carry forward
 
-**WOS-01 — Ghost markers.** Default remains an empty board. In the experiment only, reveal the prior player's half-size grey darts at 30% opacity after the new player's first dart. Clear stale comparisons on a changed target, hole or end. Compare human and bot turns, undo and TV. An unsuccessful trial can end here.
+**Player assessment.** PA-01 and PA-04 use [completed 501 legs](even-match-501.md#how-much-history-is-useful) to suggest bot levels in setup and Quick Bot Match. PA-02A/B add Quick Ranking under Practice. Test both lengths on a real board with guests and regulars. PA-02D shows read-only human levels under Balance game. Match prompts only for missing rankings and resumes once they are saved. PA-05 uses the same ranking prompt for Balance teams in local doubles. Arrange compares all three pairings while preserving bot levels. Test mixed groups across precision and scoring sports before deciding whether sport-specific estimates are useful. Future work includes PA-03 guided X01 refinement and separate handicap rules.
+
+**WOS-01 — Ghost markers.** The View toggle defaults on for Golf and Curling. Check the clear handoff and prior hits after the first throw. Compare human and bot turns, undo and TV.
+
+**WOS-02A–C — Simulation and analysis.** [Run the developer trials and dashboard](sports-simulation.md) to compare match lengths, participation and scoring across bot levels. D measures real-board pacing. E introduces player-facing ranges after calibration.
+
+**BAL-01–06 — Even Match.** [Read the 501 research and findings](even-match-501.md). Keep the [Bowling study](even-match.md) for the next sport. BAL-01A and B tested bot calibration and the handicap matrix. BAL-01C will test rating stability and one-level errors across repeated sessions. Test with real players before automating recommendations. Keep assistance independent of game length and preserve traditional defaults.
 
 **WOS-02 — Playing time.** Start with Aussie Rules, Golf and English Cricket. Measure beginner and experienced visits, bot delays and recaps. Recalculate when players, teams, length, format or consequential house rules change. Distinguish shared and individual turns. Show a range, flag open-ended games and avoid promising a maximum. The suggested 5–10 minutes for Aussie Rules is an example to test. Extend to all ten once calibrated.
 
