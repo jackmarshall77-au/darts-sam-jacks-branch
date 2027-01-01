@@ -1648,6 +1648,9 @@ table.cricket tr.dead { opacity: .35; }
 .b-puff path { stroke: #f6f3ea; stroke-width: 1.8; stroke-linecap: round; }
 .b-puff circle { fill: none; stroke: #f6f3ea; stroke-width: 1.2; }
 .b-mark.last { fill: var(--gold); }
+.b-mark.dimmed { opacity: .3; }
+.b-mark.selected { fill: var(--gold); }
+.b-edit-ring { fill: none; stroke: white; stroke-width: 2.5; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
 /* a computer player's dart on its way in (showDarts in board.js) */
 .b-dart { pointer-events: none; filter: drop-shadow(2px 4px 2.5px rgba(0, 0, 0, .6)); }
 .b-dart .point { fill: #e4e8ed; stroke: #4b525c; stroke-width: .4; }
@@ -3824,6 +3827,7 @@ button.online-step:hover { border-color: var(--accent); color: var(--text); }
 .sport-last { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: clamp(17px, 2.6vmin, 26px); }
 .sport-last span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sport-last b { flex: none; }
+.sport-last button { flex: none; min-width: 42px; min-height: 40px; padding: 3px 8px; font: inherit; }
 .sport-last b:last-child { color: var(--accent-ink, var(--gold)); }
 .sport-progress {
   flex: none; min-width: 0; padding: 6px 10px;
@@ -3986,7 +3990,6 @@ button.online-step:hover { border-color: var(--accent); color: var(--text); }
 }
 .snooker-colour small { font: 500 clamp(14px, 3cqi, 17px)/1.1 var(--font); }
 .snooker-colour.Black .snooker-ball { color: white; font-size: clamp(12px, 3.1cqi, 16px); }
-.snooker-ball.lit, .snooker-colour.lit .snooker-ball { outline: 1px solid var(--text); outline-offset: 2px; }
 .snooker-colour.called .snooker-ball, button.snooker-colour:is(:hover, :focus-visible) .snooker-ball {
   outline: 3px solid #22d3ee; outline-offset: 2px;
 }
@@ -4043,6 +4046,10 @@ svg#board .b-hl-Black { stroke: #fff; }
 }
 .curl-house, .jack-target { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .curl-house svg { width: min(34%, 142px); flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .curl-house .new-stone { animation: curl-slide 690ms ease-out; }
+  @keyframes curl-slide { from { translate: -192px 0; } to { translate: 0 0; } }
+}
 .curl-house > div { flex: 1; min-width: 0; max-width: 360px; }
 .curl-status { display: block; color: var(--ink); overflow-wrap: anywhere; }
 .curl-house [class^="side-"] > strong { display: block; border-left: 4px solid var(--team); padding-left: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
@@ -4163,6 +4170,16 @@ svg#board .b-hl-Black { stroke: #fff; }
   box-shadow: inset 0 0 0 2px var(--panel), inset 0 0 0 4px var(--accent);
   background: color-mix(in srgb, var(--accent) 18%, var(--panel));
 }
+#app .game .side .turn button.slot.editing {
+  background: var(--gold); color: #121212; border-color: #fff;
+  box-shadow: inset 0 0 0 2px #121212; animation: none;
+}
+#app .game .side .turn button.slot.editing :is(b,small) { color: inherit; opacity: 1; }
+#app .game .side .turn-summary.correcting {
+  display: flex; justify-content: center; align-content: center; gap: 10px;
+  border-color: var(--gold); text-align: center;
+}
+.turn-summary.correcting .online-correct-acts button { min-height: 42px; padding-inline: 14px; }
 /* Long translated countdowns can exceed the space reserved for a handoff. */
 #app .game .side:has(.sport-shots[data-handoff]) { overflow-y: auto; }
 .side:has(.sport-shots) .statusslot-in:has(.visithold ~ .bot-countdown) {
@@ -4325,6 +4342,21 @@ svg#board .b-hl-Black { stroke: #fff; }
 .sumo-ring { padding: 6px 0 0; }
 .sport-progress .stage-label { flex-wrap: wrap; row-gap: 2px; }
 .sport-progress .stage-label strong { color: var(--ink); }
+.sport-progress .stage-label :is(strong, b) { font-variant-numeric: tabular-nums; font-size: 1.06em; }
+.sport-progress .stage-label em,
+.sport-progress .stage-label[data-phase="final"] strong,
+.sport-progress .stage-label[data-phase="limit"] b,
+.sport-petanque .stage-label[data-phase="limit"] strong {
+  background: var(--accent); color: var(--on-accent, #101820);
+  border-radius: 4px; padding-inline: .4em; font-style: normal; font-weight: 700;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stage-label.stage-arrival { animation: sport-arrival 1.3s ease-out; }
+  @keyframes sport-arrival {
+    from { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+    to { background-color: transparent; }
+  }
+}
 :is(.curl-card, .sumo-card) .scored { background: color-mix(in srgb, var(--team) 25%, var(--panel2)); color: var(--ink); font-weight: 600; }
 .sport-recent { text-align: center; font-size: .88em; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
 .game.simple .sport-progress :is(.baseball-heading, .baseball-diamond) { display: none; }

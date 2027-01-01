@@ -3,6 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 export default {
+  'Halfway': 'Halverwege',
+  'Closing stages': 'Slotfase',
+  'Final inning': 'Laatste inning',
+  'Final innings': 'Laatste innings',
+  'Too many pins': 'Te veel pins',
+  'Outer bull (25) is an out.': 'De buitenste bull (25) telt als uit.',
+  'Outer bull (25) is a miss.': 'De buitenste bull (25) telt als misser.',
+  'A hit can only knock down the pins still standing.': 'Je kunt alleen de pins omgooien die nog staan.',
+  'This ends the visit early. Remove later darts first.': 'Hiermee eindigt de beurt eerder. Verwijder eerst de volgende pijlen.',
   'Balance teams': 'Teams balanceren',
   'Arrange': 'Indelen',
   'Swap players to make the teams as even as possible.': 'Wissel spelers om de teams zo gelijk mogelijk te maken.',

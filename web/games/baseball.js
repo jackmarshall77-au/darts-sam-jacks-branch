@@ -407,6 +407,10 @@ export default {
 
   shotPrompt(s, { advice } = {}) {
     const headline = this.dartNotice(s) || (bullExtra(s) ? tr('Either bull') : tr('Aim at {n}', { n: inningTarget(s) }));
+    const last = s.turn.at(-1);
+    if (!bullExtra(s) && last?.seg === 25 && last.mult === 1) {
+      return { headline, note: fixedDarts(s) ? tr('Outer bull (25) is a miss.') : tr('Outer bull (25) is an out.') };
+    }
     const note = advice ? [advice.action, advice.tip].join(' · ') : this.aim(s);
     return { headline, note };
   },
@@ -417,14 +421,13 @@ export default {
   },
   hint(s) {
     if (s.pendingHalfInning) return s.event;
-    const tip = direct(s) ? scoringTip(s)
-      : tr('Hit {target} to advance runners. Inner bull for a home run.', { target: inningTarget(s) });
+    const tip = this.aim(s);
     return [s.players[s.current], tip, s.event].filter(Boolean).join(' · ');
   },
 
   aim(s) {
     if (direct(s)) return scoringTip(s);
-    return tr('Hit {target} for bases or the bullseye for a home run', { target: inningTarget(s) });
+    return tr('Hit {target} to advance runners. Inner bull for a home run.', { target: inningTarget(s) });
   },
 
   target(s) {

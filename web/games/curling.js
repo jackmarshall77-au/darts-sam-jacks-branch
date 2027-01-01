@@ -79,7 +79,8 @@ function house(s) {
       const angle = Math.PI * (side + (peers.indexOf(stone) + .5) / peers.length);
       const radius = 24 + 20 * (4 - rank);
       const counts = counting.includes(stone);
-      marks.push(`<g class="side-${side}" transform="translate(${(radius * Math.cos(angle)).toFixed(2)} ${(radius * Math.sin(angle)).toFixed(2)})">
+      const latest = i === row.length - 1 && stone.player === s.throws.at(-1)?.player;
+      marks.push(`<g class="side-${side}"${latest ? ' data-latest' : ''} transform="translate(${(radius * Math.cos(angle)).toFixed(2)} ${(radius * Math.sin(angle)).toFixed(2)})">
         <circle r="6" opacity="${points && !counts ? .55 : 1}" fill="var(--team)" stroke="#12202a" stroke-width="2"/>
         ${counts ? '<circle r="8" fill="none" stroke="white" stroke-width="2"/>' : ''}
       </g>`);

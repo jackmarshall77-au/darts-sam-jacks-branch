@@ -6,7 +6,7 @@
 import { pairState, pairName, syncPairScores } from '../teams.js';
 import { throwAt } from '../bot.js';
 import { t, tp } from '../i18n.js';
-import { advicePrompt, initPlayLimit, option, toggle, recap, visitFeedback, esc } from './sports.js';
+import { initPlayLimit, option, toggle, recap, visitFeedback, esc } from './sports.js';
 
 const colours = ['Yellow', 'Green', 'Brown', 'Blue', 'Pink', 'Black'];
 const redCount = s => s.opts.reds ?? 15;
@@ -34,7 +34,7 @@ function rack(s) {
 }
 
 function aim(s) {
-  if (s.on === 1) return s.opts.singleRed ? t('Single 1') : t('Hit a highlighted red');
+  if (s.on === 1) return s.opts.singleRed ? t('Single 1') : t('Red') + ' · ' + points(1);
   if (needsChoice(s)) return t('Choose a colour');
   if (!required(s)) return t('Hit any colour');
   const value = required(s), n = segment(s, value);
@@ -189,36 +189,27 @@ export default {
       landedRack: before.framesPlayed === after.framesPlayed ? after : null,
       clearedBlack: clearedBlack(before, after) };
   },
-  shotPrompt(s, { advice } = {}) {
-    const prompt = advice ? advicePrompt(advice) : { headline: aim(s) };
-    return { headline: prompt.headline, note: [s.breakScore && t('Break {n}', { n: s.breakScore }), prompt.note].filter(Boolean).join(' · ') };
+  shotPrompt(s) {
+    return { headline: aim(s), note: s.breakScore ? t('Break {n}', { n: s.breakScore }) : '' };
   },
   result, visitFeedback, aim, needsChoice,
-  advice(s) {
-    if (s.on === 1 && !s.opts.singleRed && s.available.length)
-      return { key: 'red', action: aim(s), route: [target(s)] };
-    if (!colourTurn(s) || required(s) || needsChoice(s)) return null;
-    const seg = segment(s, 7);
-    return { key: 'colour', action: aim(s), context: t('Black') + ' (+7)',
-      route: [{ seg, mult: seg === 25 && s.opts.blackInner ? 2 : 1 }] };
-  },
+  // The bot needs one aim point. Players can choose any highlighted ball.
   target: s => s.on === 1 && !s.opts.singleRed ? null : target(s),
   summary: (s, i) => ({ big: s.scores[i % 2], small: t('Frames') + ' · ' + s.frames[i % 2] }),
   hint: s => s.players[s.current] + ' · ' + aim(s),
   panel(s) {
     const rack = s.landedRack ?? s;
     const done = s.winner != null;
-    const targetValue = required(rack);
     const reds = Array.from({ length: redCount(s) }, (_, i) => {
       const number = s.opts.singleRed ? 1 : i + 1;
       const gone = s.opts.singleRed ? i < redCount(s) - rack.redsLeft : !rack.available.includes(number);
       const label = t('Red') + ' · ' + number + (gone ? ' · ' + t('Potted') : '');
-      return `<span class="snooker-ball red${gone ? ' potted' : !done && rack.on === 1 ? ' lit' : ''}" role="img" aria-label="${esc(label)}">${number}</span>`;
+      return `<span class="snooker-ball red${gone ? ' potted' : ''}" role="img" aria-label="${esc(label)}">${number}</span>`;
     });
     const balls = colours.map((c, i) => {
       const v = i + 2, seg = segment(s, v);
       const gone = s.clearedBlack || rack.on > v || (done && rack.on === 7 && rack.pots?.at(-1) === 7);
-      const state = gone ? ' potted' : done ? '' : rack.called === v ? ' called' : !targetValue || targetValue === v ? ' lit' : '';
+      const state = gone ? ' potted' : !done && rack.called === v ? ' called' : '';
       const label = esc(ball(s, v) + ' · ' + points(v) + (gone ? ' · ' + t('Potted') : ''));
       const attrs = `class="snooker-colour ${c}${state}" aria-label="${label}" title="${label}"`;
       const content = `<span class="snooker-ball">${seg === 25 ? esc(t('Bull')) : seg}</span><small>+${v}</small>`;

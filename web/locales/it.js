@@ -3,6 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 export default {
+  'Halfway': 'Metà partita',
+  'Closing stages': 'Fase finale',
+  'Final inning': 'Ultimo inning',
+  'Final innings': 'Ultimo innings',
+  'Too many pins': 'Troppi birilli',
+  'Outer bull (25) is an out.': 'Il bull esterno (25) vale un’eliminazione.',
+  'Outer bull (25) is a miss.': 'Il bull esterno (25) conta come errore.',
+  'A hit can only knock down the pins still standing.': 'Puoi abbattere solo i birilli ancora in piedi.',
+  'This ends the visit early. Remove later darts first.': 'Questo termina il turno in anticipo. Rimuovi prima le freccette successive.',
   'Balance teams': 'Bilancia squadre',
   'Arrange': 'Disponi',
   'Swap players to make the teams as even as possible.': 'Scambia i giocatori per equilibrare le squadre.',

@@ -386,11 +386,17 @@ export function buildBoard(svg, onHit, { onPan } = {}) {  // leave onHit out for
     // fly: show the last dart landing (a computer player's, see screens/game.js): a dart
     // comes in from in front of the board and its mark appears where it sticks.
     // Not for anyone who has asked their device for less movement.
-    showDarts(darts, r = 5, fly = false, fresh = false, previous = []) {
+    showDarts(darts, r = 5, fly = false, fresh = false, previous = [], editIndex = -1) {
       ghosts.replaceChildren(...previous.map(d =>
         el('circle', { cx: d.x, cy: -d.y, r: r / 2, class: 'b-ghost' })));
-      marks.replaceChildren(...darts.filter(d => d.x != null).map((d, i) =>
-        el('circle', { cx: d.x, cy: -d.y, r, class: 'b-mark' + (i === darts.length - 1 ? ' last' : '') })));
+      marks.replaceChildren(...darts.flatMap((d, i) => d.x == null ? [] : [
+        el('circle', { cx: d.x, cy: -d.y, r, class: 'b-mark' + (editIndex >= 0
+          ? i === editIndex ? ' selected' : ' dimmed' : i === darts.length - 1 ? ' last' : '') })]));
+      if (editIndex >= 0) {
+        const d = darts[editIndex];
+        if (d?.x != null) marks.append(el('circle', { cx: d.x, cy: -d.y, r: r + 6, class: 'b-edit-ring' }));
+        return;
+      }
       const last = darts.at(-1), mark = marks.lastChild, still = matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       if (fresh && !fly && last?.x != null && !still) land(last);
       if (!fly || !mark || last?.x == null || !mark.animate || still) return;

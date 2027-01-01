@@ -3,6 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 export default {
+  'Halfway': '折り返し',
+  'Closing stages': '終盤',
+  'Final inning': '最終回',
+  'Final innings': '最終イニング',
+  'Too many pins': 'ピン数オーバー',
+  'Outer bull (25) is an out.': 'アウターブル（25）はアウトです。',
+  'Outer bull (25) is a miss.': 'アウターブル（25）はミスです。',
+  'A hit can only knock down the pins still standing.': '残っているピンの数が上限です。',
+  'This ends the visit early. Remove later darts first.': 'この変更でターンが途中で終了します。後のダーツを先に削除してください。',
   'Balance teams': 'チーム調整',
   'Arrange': '並べ替え',
   'Swap players to make the teams as even as possible.': '実力が近くなるように選手を入れ替えます。',

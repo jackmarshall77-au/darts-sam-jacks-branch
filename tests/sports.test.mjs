@@ -4,7 +4,7 @@
 
 // Check scoring, turn changes and replay across World of Sports.
 import { FULL_VIEW, sportCamera, pointInView } from '../web/tv-camera.js';
-import { sportFinishCard, sportAdvice, sportInstruction, sportProgress, sportRecapState, sportOutcome } from '../web/games/sportProgress.js';
+import { sportFinishCard, sportAdvice, sportInstruction, sportProgress, sportRecapState, sportOutcome, sportCheer } from '../web/games/sportProgress.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compute, gameById, newMatch, previousVisit, selectSetupGame } from '../web/engine.js';
@@ -92,9 +92,9 @@ test('Snooker keeps numbered reds in place and removes colours only during clear
   assert.equal(first.match(/snooker-ball red/g).length, 3);
   assert.match(first, /red potted"[^>]*>2</);
   const reds = [2, 16, 1, 25, 3];
-  assert.equal(panel(reds).match(/snooker-colour \w+ lit/g).length, 6);
-  assert.match(panel([...reds, 16]), /Yellow lit/);
-  assert.match(panel([...reds, 16, 16]), /Yellow potted[\s\S]*Green lit/);
+  assert.equal(panel(reds).match(/snooker-colour \w+"/g).length, 6);
+  assert.match(panel([...reds, 16]), /Yellow"/);
+  assert.match(panel([...reds, 16, 16]), /Yellow potted[\s\S]*Green"/);
   const finish = [...reds, 16, 16, 17, 18, 19, 20, 25];
   assert.equal(panel(finish).match(/snooker-colour \w+ potted/g).length, 6);
   const opts = { reds: 3, bestOf: 3 };
@@ -111,7 +111,7 @@ test('Snooker counts repeated single reds and lets players nominate a numbered c
   const html = game.panel(snooker(log, opts));
   assert.equal(html.match(/red potted"[^>]*>1</g).length, 2);
   assert.equal(html.match(/data-act="nominate"/g).length, 6);
-  assert.match(html, /Black lit[^>]*>[^<]*<span class="snooker-ball">7</);
+  assert.match(html, /Black"[^>]*>[^<]*<span class="snooker-ball">7</);
   const named = snooker([...log, { t: 'nominate', seg: 5 }], opts);
   assert.match(game.panel(named), /Blue called"[^>]*aria-pressed="true"/);
   assert.match(game.aim(named), /Aim at 5 · Blue · 5 points/);
@@ -204,8 +204,9 @@ test('Bowling counts only personal scoring rolls and preserves the rack in a bon
   assert.equal(bowl([...log, strike], opts).scores[0], 90);
   const two = run('bowling', {}, [strike, outer, outer, inner, miss], ['Jack', 'Sam']);
   assert.deepEqual(two.scores, [24, 6]);
-  assert.equal(bowl([outer, dart(20, 2)]).scores[0], 3);
-  assert.equal(bowl([outer, dart(20, 2)], { capPins: true }).recap.text, 'Spare!');
+  assert.equal(gameById('bowling').options.find(o => o.key === 'capPins').default, true);
+  assert.equal(bowl([outer, dart(20, 2)], { capPins: false }).scores[0], 3);
+  assert.equal(bowl([outer, dart(20, 2)]).recap.text, 'Spare!');
   assert.equal(bowl([inner, dart(20, 2)], { easyPins: true }).recap.text, 'Spare!');
   assert.equal(bowl([dart(5, 3)], { neighbours: true }).recap.text, 'Strike!');
 });
@@ -236,7 +237,7 @@ test('A tie on the final black goes to a deciding black', () => {
   assert.deepEqual(s.scores, [22, 22]);
   assert.equal(s.winner, null);
   assert.equal(s.on, 7);
-  assert.match(gameById('snooker').panel(s), /Black lit/);
+  assert.match(gameById('snooker').panel(s), /Black"/);
   assert.equal(snooker([...log, dart(25)], opts).winner, 0);
 });
 
@@ -343,16 +344,28 @@ test('Pétanque waits for the final thrower, accounts for both scores and honour
   assert.equal(sportAdvice(game, duel(game.id, [miss], { deadJack: true })), null);
 });
 
-test('Snooker suggests an available red or free black and respects nomination', () => {
+test('Snooker highlights legal choices without steering players to a particular ball', () => {
   const game = gameById('snooker');
-  const advice = (log, opts) => sportAdvice(game, snooker(log, opts));
-  assert.equal(advice([]).target.seg, 1);
-  assert.deepEqual(sportCamera(game, snooker([]), advice([]).target).viewBox, FULL_VIEW);
-  assert.equal(advice([dart(1)]).tip, 'Try Either bull');
-  assert.equal(advice([dart(1)], { blackInner: true }).tip, 'Try Inner bull');
-  assert.equal(advice([dart(1)], { singleRed: true }).tip, 'Try Single 7');
-  assert.equal(advice([dart(1)], { callColour: true }), null);
-  assert.equal(advice([dart(1), dart(25, 2)]).target.seg, 2);
+  for (const log of [[], [dart(1)]]) {
+    const state = snooker(log);
+    assert.equal(sportAdvice(game, state), null);
+    assert.equal(game.target(state), null);
+    assert.deepEqual(sportCamera(game, state).viewBox, FULL_VIEW);
+    assert.equal(game.highlights(state).length, log.length ? 6 : 15);
+    assert.doesNotMatch(game.panel(state), /\blit\b/);
+    assert.match(game.shotPrompt(state).headline, log.length ? /Hit any colour/ : /^Red .*1/);
+  }
+  assert.equal(game.shotPrompt(snooker([], { singleRed: true })).headline, 'Single 1');
+  assert.equal(game.shotPrompt(snooker([dart(1)], { callColour: true })).headline, 'Choose a colour');
+});
+
+test('Baseball explains the outer bull according to the innings rules', () => {
+  const game = gameById('baseball');
+  const state = duel('baseball', [dart(25)]);
+  assert.equal(game.shotPrompt(state).note, 'Outer bull (25) is an out.');
+  assert.equal(game.shotPrompt(duel('baseball', [dart(25)], { halfInning: 'darts' })).note,
+    'Outer bull (25) is a miss.');
+  assert.match(game.shotPrompt({ ...state, inning: 10, opts: { tie: 'bull' } }).note, /Outer bull = 1 run/);
 });
 
 test('Golf keeps risk and strokes visible and respects the actual course', () => {
@@ -372,9 +385,11 @@ test('Bowling offers only achievable spares and distinguishes both singles', () 
   assert.equal(hint(outer).tip, 'Try Inner single 20');
   assert.equal(hint(inner).tip, 'Try Outer single 20');
   assert.equal(hint(inner, { easyPins: true }).tip, 'Try Double 20');
-  assert.equal(hint(outer, { easyPins: true }), null);
-  assert.equal(hint(dart(20, 2)), null);
-  assert.equal(hint(dart(20, 2), { capPins: true }).tip, 'Try Treble 20');
+  assert.equal(hint(outer, { easyPins: true, capPins: false }), null);
+  assert.equal(hint(dart(20, 2), { capPins: false }), null);
+  assert.equal(hint(dart(20, 2), { capPins: true }).tip, 'Try Outer single 20');
+  assert.equal(hint(outer, { capPins: true }).tip, 'Try Inner single 20');
+  assert.equal(hint(outer, { easyPins: true, capPins: true }).tip, 'Try Treble 20');
   assert.equal(hint(outer, { laneMode: 'dart' }), null);
 });
 
@@ -1029,6 +1044,8 @@ test('The curling house shows provisional scoring, tied rings, takeouts and undo
   const log = [dart(25), dart(25), dart(20, 3)];
   assert.match(panel([]), /No stones in play/);
   assert.match(panel(log), /Jack holding 3/);
+  assert.equal(panel(log).match(/data-latest/g).length, 1);
+  assert.doesNotMatch(panel([...log, miss]), /data-latest/);
   assert.match(panel([...log, dart(5, 3)]), /Jack holding 2/);
   assert.match(panel([...log, dart(25)]), /Tied closest/);
   const takeout = panel([...log, dart(25)], { takeout: true });
@@ -1070,6 +1087,50 @@ test('Match progress follows the replayed stage, including final holes and undo'
   assert.match(sportProgress('curling', duel('curling', [dart(25), miss, miss, dart(25)], { takeout: true })), /2 stones left/);
   assert.match(sportProgress('aussie-rules', pairs('aussie-rules', [...blank, ...blank])), /Quarter 2 \/ 4/);
   assert.match(sportProgress('petanque', duel('petanque', [...blank, ...blank])), /Round 2.*First to 13/);
+});
+
+test('Crowd reacts to scoring plays, leaving neutral possession and wins to the usual sounds', () => {
+  const cheer = (id, log, opts) => sportCheer(gameById(id), duel(id, log.slice(0, -1), opts), duel(id, log, opts), log.at(-1));
+  const bull = dart(25, 2), goal = dart(20, 2);
+  assert.equal(cheer('football-soccer', [bull]), null);
+  assert.equal(cheer('football-soccer', [bull, miss, miss, bull]), 'small');
+  assert.equal(cheer('football-soccer', [bull, goal, goal]), 'medium');
+  assert.equal(cheer('football-soccer', [bull, goal], { target: 1 }), null);
+  assert.equal(cheer('baseball', [bull]), 'medium');
+  assert.equal(cheer('baseball', [dart(25)]), null);
+  assert.equal(cheer('bowling', [dart(20, 3)]), 'medium');
+  assert.equal(cheer('bowling', [outer, inner]), 'small');
+  assert.equal(cheer('aussie-rules', [dart(20)]), 'small');
+  assert.equal(cheer('golf', [dart(1, 2)]), 'medium');
+  const stones = [bull, dart(25), dart(20, 3)];
+  assert.equal(cheer('curling', [...stones, bull], { takeout: true }), 'small');
+  assert.equal(cheer('curling', [...stones, bull, miss], { takeout: true }), null);
+  assert.equal(cheer('curling', [...stones, ...blank]), 'medium');
+  assert.equal(cheer('curling', [...stones, miss, miss, bull], { takeout: true }), 'small');
+  assert.equal(cheer('english-cricket', [...blank, dart(25)]), 'small');
+  assert.equal(cheer('english-cricket', [...blank, bull]), 'medium');
+  assert.equal(cheer('english-cricket', Array(3).fill(dart(20, 3))), 'medium');
+  assert.equal(cheer('snooker', [dart(1), bull]), 'small');
+  const run = Array.from({ length: 13 }, (_, i) => [dart(i + 1), bull]).flat();
+  assert.equal(cheer('snooker', run.slice(0, 14)), 'medium');
+  assert.equal(cheer('snooker', run), 'medium');
+  assert.equal(cheer('snooker', run.slice(0, 15)), null);
+  const exact = Array(3).fill(dart(20));
+  assert.equal(cheer('petanque', exact), 'medium');
+  assert.equal(cheer('petanque', [...exact, ...exact]), 'medium');
+  assert.equal(cheer('petanque', [...exact, dart(1), dart(20), dart(20)]), null);
+});
+
+test('Scheduled milestones follow the displayed end, including recaps and undo', () => {
+  const log = Array(42).fill(miss);
+  const at = darts => duel('curling', log.slice(0, darts), { ends: 8 });
+  const card = s => sportProgress('curling', s);
+  assert.match(card(at(18)), /End 4 .*Halfway/);
+  assert.match(card(at(30)), /End 6 .*Closing stages/);
+  assert.doesNotMatch(card(sportRecapState('curling', at(41), at(42))), /Final end/);
+  assert.match(card(at(42)), /data-phase="final".*Final end/s);
+  assert.doesNotMatch(card(at(41)), /data-phase/);
+  assert.doesNotMatch(sportProgress('football-soccer', duel('football-soccer', log.slice(0, 18), { playLimit: 8 })), /Halfway/);
 });
 
 test('Series progress distinguishes an opening game from a decider', () => {
@@ -1120,11 +1181,11 @@ test('Bowling suggests a legal bed or clears guidance when no hit fits', () => {
   assert.match(game.hint(bowl([])), /Treble 20/);
   assert.match(game.hint(bowl([dart(20, 1, 130)])), /Inner single 20/);
   const first = [dart(20, 2)];
-  const blocked = bowl(first);
+  const blocked = bowl(first, { capPins: false });
   assert.match(game.hint(blocked), /No scoring hit.*1 pin left/);
   assert.equal(game.target(blocked), null);
   assert.deepEqual(game.highlights(blocked), []);
-  assert.match(game.hint(bowl(first, { capPins: true })), /Treble 20/);
+  assert.match(game.hint(bowl(first, { capPins: true })), /Outer single 20/);
   assert.match(game.hint(bowl(first, { easyPins: true })), /Inner single 20/);
 });
 

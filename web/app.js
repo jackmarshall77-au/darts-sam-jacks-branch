@@ -51,7 +51,7 @@ import { onlineAct, onlineKeydown, onlineView, openOnline, renderOnline, showInv
 import { slipTapped } from './screens/earned.js';
 import {
   applyOnlineChat, applyOnlineCorrectReq, applyOnlineCorrectRes, applyOnlineError, applyOnlineEvent, applyOnlineReact, applyOnlineRematch, applyOnlineSnap, applyOnlineState,
-  askQuit, botThrow, botTimer, botUp, bustVisit, cameraPhase, cameraReadiness, cameraRemoval, cameraWaitMessage, syncHelperReadiness, closeGameRules, closeQuit, confirmNewGame, endHold, finishWarmup, handleVoice,
+  askQuit, botThrow, botTimer, botUp, bustVisit, cameraPhase, cameraReadiness, cameraRemoval, cameraWaitMessage, syncHelperReadiness, closeGameRules, closeQuit, confirmNewGame, continueSportVisit, endHold, finishWarmup, handleVoice,
   isOnlineMatch, localEditing, localGameAct, micState, noScore, numPad, onBounce, onlineGameAct, onlineHolding, onlineWait, onTakeout, padCommit, padKey, padQuick,
   gameBoard, startNextEnd, openGameRules, pullWaiting, push, renderGame, showGameToast, toggleArcadeBoard, toggleMatchStats, toggleRealtime, undo, unmountArcade, viewOptions
 } from './screens/game.js';
@@ -2106,12 +2106,14 @@ $app.addEventListener('click', e => {
     case 'warmup-skip': return finishWarmup();
     case 'noscore': return noScore();
     case 'bust': return bustVisit();
+    case 'sport-continue': return continueSportVisit(Number(d.at));
     case 'holdgo': return isOnlineMatch(match) && onlineHolding(match) ? online.sendHandoff() : endHold();
     case 'rt-toggle': return toggleRealtime();
     case 'arcade-board': return toggleArcadeBoard();
     case 'next-end': return startNextEnd();
     case 'botgo': return botUp() ? (clearTimeout(botTimer), onTakeout({ render: false }), botThrow()) : undefined;
     case 'next':
+      if (localEditing()) return;
       if (onlineWait()) return;
       if (pullWaiting()) {
         const cur = compute(match);
@@ -2379,6 +2381,11 @@ document.addEventListener('keydown', e => {
   const pad = !!game.visit && settings.entry === 'pad';
   const wait = botUp(s) || onlineWait(match, s);
   const k = e.key.toLowerCase();
+  if (localEditing() && !e.ctrlKey) {
+    if (k === 'm') { e.preventDefault(); return localGameAct('local-edit-miss'); }
+    if (k === ' ') e.preventDefault();
+    return;
+  }
   if (e.ctrlKey && k === 'z') { e.preventDefault(); return undo(); }
   if (e.ctrlKey) return;
   if (pad && s.winner == null && !wait) {

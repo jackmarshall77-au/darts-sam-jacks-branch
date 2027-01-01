@@ -3,6 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 export default {
+  'Halfway': 'Halbzeit',
+  'Closing stages': 'Schlussphase',
+  'Final inning': 'Letztes Inning',
+  'Final innings': 'Letztes Innings',
+  'Too many pins': 'Zu viele Pins',
+  'Outer bull (25) is an out.': 'Das äußere Bull (25) zählt als Aus.',
+  'Outer bull (25) is a miss.': 'Das äußere Bull (25) zählt als Fehlwurf.',
+  'A hit can only knock down the pins still standing.': 'Ein Treffer kann höchstens die noch stehenden Pins umwerfen.',
+  'This ends the visit early. Remove later darts first.': 'Das beendet die Aufnahme vorzeitig. Entferne zuerst die späteren Darts.',
   'Balance teams': 'Teams ausgleichen',
   'Arrange': 'Einteilen',
   'Swap players to make the teams as even as possible.': 'Spieler für möglichst ausgeglichene Teams tauschen.',

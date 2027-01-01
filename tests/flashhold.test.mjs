@@ -129,7 +129,7 @@ export async function load(url, ctx, next) {
       setScreen: 's => { globalThis.__flashHoldState.screen = s; }',
       setsOf: '() => []',
       settings: 'globalThis.__flashHoldState.settings',
-      sfx: '{ dart() {}, win() {}, bust() {}, ton() {}, ambienceStop() {}, context() { return null; } }',
+      sfx: '{ dart() {}, cheer(size) { globalThis.__flashHoldState.cheers.push(size); }, win() { globalThis.__flashHoldState.cheers?.push("win"); }, bust() {}, ton() {}, ambienceStop() {}, context() { return null; } }',
       sfxOn: '() => globalThis.__flashHoldState.settings.sfx === true',
       speech: '{ active: () => false, supported: () => false, stop() {} }',
       store: '{ get: (k, d) => globalThis.__flashHoldState.storeData.get(k) ?? d, set: (k, v) => globalThis.__flashHoldState.storeData.set(k, v) }',
@@ -971,6 +971,39 @@ test('Baseball announces an early third out and changes sides without a tap', t 
   assert.equal(compute(m).current, 1);
 });
 
+test('Sumo ring-outs get a single win reaction in a series and a single bout', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  appStub.__setCam(false, 0);
+  state.settings.sfx = true;
+  t.after(() => { state.settings.sfx = false; });
+  for (const bouts of [3, 1]) {
+    state.cheers = [];
+    setupMatch(['Alice', 'Bob'], null, 'sumo', { edge: 5, bouts });
+    for (let i = 0; i < 3; i++) game.push({ t: 'dart', seg: 20, mult: 3, src: 'tap' });
+    t.mock.timers.tick(1000);
+    t.mock.timers.tick(4000);
+    assert.deepEqual(state.cheers, ['win']);
+  }
+});
+
+test('Football cheers once per goal and respects sound effects being off', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  appStub.__setCam(false, 0);
+  state.cheers = [];
+  state.settings.sfx = true;
+  t.after(() => { state.settings.sfx = false; });
+  setupMatch(['Alice', 'Bob'], null, 'football-soccer', { target: 5 });
+  game.push({ t: 'dart', seg: 25, mult: 2, src: 'tap' });
+  game.push({ t: 'dart', seg: 20, mult: 2, src: 'tap' });
+  game.renderGame();
+  assert.deepEqual(state.cheers, ['medium']);
+  state.settings.sfx = false;
+  game.push({ t: 'dart', seg: 20, mult: 2, src: 'tap' });
+  t.mock.timers.tick(1000);
+  t.mock.timers.tick(4000);
+  assert.deepEqual(state.cheers, ['medium']);
+});
+
 test('sports phase changes use the visit flash, with sport-specific recap details', t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
   appStub.__setCam(false, 0);
@@ -1025,7 +1058,7 @@ test('sports phase changes use the visit flash, with sport-specific recap detail
   assert.ok(!sideEl.innerHTML.includes('sports-handoff'));
   assert.doesNotMatch(sideEl.innerHTML, /Change innings/);
   t.mock.timers.tick(2500);
-  assert.match(sideEl.innerHTML, /Innings 2 \/ 2.*Over 1 \/ 20.*10 wickets left/);
+  assert.match(sideEl.innerHTML, /Final innings .*2\/2.*Over 1 \/ 20.*10 wickets left/);
 
   setupMatch(['Alice', 'Bob'], null, 'football-soccer', { target: 1 });
   game.push({ t: 'dart', seg: 25, mult: 2, src: 'tap' });
@@ -1375,11 +1408,130 @@ test('every sport keeps the final human dart visible for a second before the rec
     assert.equal(hasFlash(), false, id);
     t.mock.timers.tick(1);
     assert.match(sideEl.innerHTML, /sport-shots[\s\S]*turn-summary recap[\s\S]*Alice[\s\S]*Bob/, id);
+    assert.equal(sideEl.innerHTML.match(/data-act="local-edit-slot"/g)?.length, count, id);
     assert.doesNotMatch(sideEl.innerHTML, /data-empty-visit/, id);
     t.mock.timers.tick(10000);
     game.renderGame();
     assert.match(sideEl.innerHTML, /data-act="next" data-empty-visit=/, id);
   }
+});
+
+test('Sumo camera recap keeps the selected dart editable through takeout and advances exactly once', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  appStub.__setCam(true, 2);
+  state.autoScore = true;
+  const m = setupMatch(['Alice', 'Bob'], null, 'sumo', {});
+  const dart = () => game.push({ t: 'dart', seg: 20, mult: 1, src: 'cam', x: 0, y: 120 });
+  try {
+    dart(); dart(); dart();
+    t.mock.timers.tick(1100);
+    game.renderGame();
+    assert.equal(game.pullWaiting(), true);
+    let marks;
+    t.mock.method(game.gameBoard.ui, 'showDarts', (...args) => { marks = args; });
+    game.localGameAct('local-edit-slot', { idx: '1', slot: '2', count: '3' });
+    game.cameraRemoval(true);
+    t.mock.timers.tick(10000);
+    game.renderGame();
+    assert.equal(game.localEditing(), true);
+    assert.equal(marks[5], 1);
+    assert.match(sideEl.innerHTML, /slot editable editing.*aria-pressed="true"/);
+    assert.match(sideEl.innerHTML, /Edit Dart 2/);
+    const [first, second, third] = m.log;
+    game.commitLocalBoardEdit({ seg: 1, mult: 1, x: 30, y: 115 });
+    assert.equal(m.log[0], first);
+    assert.equal(m.log[1].ts, second.ts);
+    assert.equal(m.log[2], third);
+    assert.equal(game.pullWaiting(), false);
+    assert.equal(compute(m).current, 1);
+    dart();
+    assert.equal(compute(m).turn.length, 1);
+    assert.equal(m.log.length, 4);
+    game.undo();
+  } finally {
+    appStub.__setCam(false, 0);
+    state.autoScore = false;
+  }
+});
+
+test('A banked Golf dart remains editable and End Turn never invents editable misses', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  appStub.__setCam(false, 0);
+  state.autoScore = false;
+  for (const id of ['golf', 'sumo']) {
+    const m = setupMatch(['Alice', 'Bob'], null, id, {});
+    game.push({ t: 'dart', seg: 1, mult: 1, src: 'tap' });
+    game.push({ t: 'next' });
+    game.renderGame();
+    assert.equal(sideEl.innerHTML.match(/data-act="local-edit-slot"/g)?.length, 1, id);
+    game.localGameAct('local-edit-slot', { idx: '0', slot: '1', count: '1' });
+    game.commitLocalBoardEdit({ seg: 1, mult: 3 });
+    assert.equal(m.log[0].mult, 3);
+    assert.equal(compute(m).current, 1);
+  }
+});
+
+test('Sumo can reopen a won match or a completed bout by correcting the winning visit', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  appStub.__setCam(false, 0);
+  state.autoScore = false;
+  for (const bouts of [1, 3]) {
+    const m = setupMatch(['Alice', 'Bob'], null, 'sumo', { edge: 5, bouts });
+    for (const mult of [3, 1, 1]) game.push({ t: 'dart', seg: 20, mult, src: 'tap' });
+    t.mock.timers.tick(6000);
+    game.renderGame();
+    assert.match(sideEl.innerHTML, bouts === 1 ? /data-act="rematch"/ : /Start bout 2/);
+    assert.equal(sideEl.innerHTML.match(/data-act="local-edit-slot"/g)?.length, 3);
+    game.localGameAct('local-edit-slot', { idx: '0', slot: '1', count: '3' });
+    game.localGameAct('local-edit-miss');
+    assert.equal(compute(m).winner, null);
+    assert.equal(compute(m).balance, 2);
+    assert.doesNotMatch(sideEl.innerHTML, /Start bout 2|data-act="rematch"/);
+    game.push({ t: 'dart', seg: 20, mult: 1, src: 'tap' });
+    assert.equal(compute(m).turn.length, 1);
+  }
+});
+
+test('Bowling correction cannot turn a later dart into the next player’s roll', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  const m = setupMatch(['Alice', 'Bob'], null, 'bowling', {});
+  for (const seg of [20, 1]) game.push({ t: 'dart', seg, mult: 1, src: 'tap' });
+  t.mock.timers.tick(1100);
+  game.localGameAct('local-edit-slot', { idx: '0', slot: '1' });
+  game.commitLocalBoardEdit({ seg: 20, mult: 3 });
+  assert.match(sideEl.innerHTML, /Remove later darts first/);
+  assert.equal(m.log[0].mult, 1);
+  game.localGameAct('local-edit-slot', { idx: '1', slot: '2' });
+  game.localGameAct('local-edit-remove');
+  game.localGameAct('local-edit-slot', { idx: '0', slot: '1' });
+  game.commitLocalBoardEdit({ seg: 20, mult: 3 });
+  assert.equal(m.log.length, 1);
+  assert.equal(compute(m).current, 1);
+  assert.equal(compute(m).turn.length, 0);
+});
+
+test('Sumo undo during landing, correct, rethrow and dismiss recap without passing the next visit', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  const m = setupMatch(['Alice', 'Bob'], null, 'sumo', {});
+  const dart = () => game.push({ t: 'dart', seg: 20, mult: 1, src: 'tap' });
+  dart(); dart(); dart();
+  game.undo();
+  game.localGameAct('local-edit-slot', { idx: '0', slot: '1' });
+  game.localGameAct('local-edit-miss');
+  dart();
+  t.mock.timers.tick(1100);
+  game.renderGame();
+  assert.match(sideEl.innerHTML, /data-act="sport-continue"/);
+  game.localGameAct('local-edit-slot', { idx: '2', slot: '3' });
+  t.mock.timers.tick(10000);
+  game.renderGame();
+  assert.match(sideEl.innerHTML, /Edit Dart 3/);
+  game.localGameAct('local-edit-cancel');
+  game.continueSportVisit(3);
+  dart();
+  game.continueSportVisit(3);
+  assert.deepEqual(m.log.map(d => d.seg), [0, 20, 20, 20]);
+  assert.equal(compute(m).current, 1);
 });
 
 test('Bowling, Curling and Pétanque keep the outgoing throws and player through the recap', t => {

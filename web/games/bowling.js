@@ -20,7 +20,8 @@ const lane = s => s.lane ?? s.lanes[s.round - 1];
 const choosing = s => s.opts.laneMode === 'dart' && s.lane == null;
 const blocked = s => s.left < 3 && !s.opts.capPins;
 const target = s => {
-  if (s.left === 10 || s.opts.capPins) return { seg: lane(s), mult: 3 };
+  // With capped pinfall prefer the widest bed that clears the remaining pins.
+  if (s.left === 10 || (s.opts.capPins && s.opts.easyPins && s.left > 6)) return { seg: lane(s), mult: 3 };
   if (s.left === (s.opts.easyPins ? 6 : 9)) return { seg: lane(s), mult: 2 };
   return { seg: lane(s), mult: 1, part: s.left >= (s.opts.easyPins ? 4 : 7) ? 'in' : 'out' };
 };
@@ -106,11 +107,12 @@ export default {
     { key: 'bowlLane', label: 'Lane', default: 20, min: 1, max: 20, visible: o => o.laneMode !== 'random',
       help: () => t('Use this number for a fixed lane or if the selection dart misses.') },
     toggle('easyPins', 'Beginner pins', 'Outer single 3, inner 4, double 6, treble 10.'),
-    toggle('capPins', 'Cap pinfall', 'Excess hits knock down the remaining pins instead of scoring zero.'),
+    { ...toggle('capPins', 'Cap pinfall', 'Excess hits knock down the remaining pins instead of scoring zero.'), default: true },
     option('noBonus', 'Strike and spare bonuses', [[false, 'On'], [true, 'Off']], false, 'With bonuses on, a strike adds your next two rolls and a spare adds one. Turn bonuses off to count pins only.'),
     { ...toggle('newLane', 'Change lane each frame', 'Move to the next number or draw another random lane.'), visible: o => o.laneMode !== 'dart' },
     toggle('neighbours', 'Adjacent lanes', 'The two neighbouring numbers also count.'),
   ],
+  initOpts: opts => ({ capPins: opts?.capPins ?? true }),
   init(n, opts = {}) {
     const order = shuffled(20, opts.seed);
     const lanes = Array.from({ length: opts.bowlFrames ?? 10 }, (_, i) => {
@@ -180,7 +182,7 @@ export default {
       : streak ? t('Double!') : strike ? t('Strike!') : spare ? t('Spare!') : pins(total);
     const small = last || !bonuses(s) ? frame(s) + ' · ' + marks(row)
       : strike ? t('10 pins · Next two rolls count again') : spare ? t('10 pins · Next roll counts again')
-      : s.foul ? t('Foul') : frame(s);
+      : s.foul ? t('Too many pins') : frame(s);
     recap(s, text, small, strike || spare);
   },
   out: (s, i) => !!s.extraRoll && i !== s.current,
@@ -195,14 +197,14 @@ export default {
     const shot = s.shots?.[i];
     if (!shot) return '';
     if (shot.lane) return t('Lane {n}', { n: shot.lane });
-    if (shot.foul) return t('Foul');
+    if (shot.foul) return t('Too many pins');
     if (shot.cleared) return shot.down === 10 ? 'X · ' + t('Strike!') : '/ · ' + t('Spare!');
     return pins(shot.down);
   },
   shotPrompt(s, { advice } = {}) {
     if (choosing(s)) return { headline: aim(s), note: '' };
     const headline = advice?.headline || rollTarget(s);
-    const note = [s.foul && t('Foul'), advice?.action, left(s)].filter(Boolean).join(' · ');
+    const note = [s.foul && t('Too many pins'), advice?.action, left(s)].filter(Boolean).join(' · ');
     return { headline, note };
   },
   visitFeedback(before, after) {

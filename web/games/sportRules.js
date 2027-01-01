@@ -36,7 +36,10 @@ export function scoringGuide(id, o = {}) {
       ].filter(Boolean).join(' ');
     case 'baseball':
       return (o.directRuns ? t('Hit the inning number for 1 run with a single, 2 with a double or 3 with a treble.') : t('A single, double or treble moves runners 1, 2 or 3 bases. Each runner home scores one run. The inner bull brings everyone home, including you.'))
-        + ' ' + (o.halfInning === 'darts' ? t('Switch sides after three darts, even if you hit every target.') : t('Keep batting until three misses. Each miss is an out.'));
+        + (o.directRuns && o.fourRunBull ? ' ' + t('Inner bull = 4 runs.') : '')
+        + ' ' + (o.halfInning === 'darts' ? t('Outer bull (25) is a miss.') : t('Outer bull (25) is an out.'))
+        + ' ' + (o.halfInning === 'darts' ? t('Switch sides after three darts, even if you hit every target.') : t('Keep batting until three misses. Each miss is an out.'))
+        + (o.tie === 'bull' ? ' ' + t('Each player gets three darts at the bull per extra inning. Outer scores one, inner scores two.') : '');
     case 'golf': {
       const scoring = o.golfFlat ? t('Double 1 stroke, treble 2, either single 3, miss 5.') : t('Double 1 stroke, treble 2, inner single 3, outer single 4, miss 5.');
       return [golfTurn(o), scoring].filter(Boolean).join(' ');
@@ -48,7 +51,7 @@ export function scoringGuide(id, o = {}) {
     case 'bowling':
       return (o.laneMode === 'dart' ? t('Throw to choose a lane') + '. ' : '')
         + t('Aim for your lane number. Outer single {outer}, inner single {inner}, double {double}, treble 10 pins.', { outer: 3, inner: o.easyPins ? 4 : 7, double: o.easyPins ? 6 : 9 })
-        + (o.capPins ? '' : ' ' + t('If you hit more pins than remain, that dart scores zero.'))
+        + ' ' + (o.capPins !== false ? t('A hit can only knock down the pins still standing.') : t('If you hit more pins than remain, that dart scores zero.'))
         + (o.noBonus ? '' : ' ' + t('A strike adds the next two rolls. A spare adds the next roll.'));
     case 'curling':
       return t('Each round is called an end. Everyone throws three darts per end.') + ' ' + t('Closest first — inner bull, outer bull, inner single, treble. Other darts are out.') + ' '

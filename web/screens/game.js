@@ -6,7 +6,7 @@
 // view), every dart and Undo, the computer's throws, and quitting.
 
 import { botFocus, botLanding } from '../games/botFocus.js';
-import { HUMAN_LANDING_MS, sportIcon, sportSlot, turnSummary, sportFinishCard, sportAdvice, sportProgress, sportOutcome } from '../games/sportProgress.js';
+import { HUMAN_LANDING_MS, sportIcon, sportSlot, turnSummary, sportFinishCard, sportAdvice, sportProgress, sportOutcome, sportCheer } from '../games/sportProgress.js';
 import { sportRules } from '../games/sportRules.js';
 import { teamName, won as playerWon } from '../teams.js';
 import { boardDarts, clock, compute, elapsed, gameById, ghostDarts, ghostDartsOn, pauseMatch, previousVisit, resumeMatch } from '../engine.js';
@@ -492,7 +492,7 @@ function onlineBannerHtml(s) {
   }
   return parts.join('');
 }
-function localEditBannerHtml() {
+function localEditBannerHtml(tray = false) {
   if (!localEdit || !match || isOnlineMatch(match)) return '';
   if (localEdit.mode === 'pick') {
     const btns = (localEdit.darts || []).map((d, i) =>
@@ -503,15 +503,16 @@ function localEditBannerHtml() {
       <span class="online-correct-acts">${btns}<button class="ghost" data-act="local-edit-cancel">${t('Cancel')}</button></span>
     </div>`;
   }
-  return `<div class="online-banner info online-correct-banner" role="status">
+  return `<div class="${tray ? 'sport-tray live turn-summary correcting' : 'online-banner info'} online-correct-banner" role="status">
     <span>${t('Edit Dart {n} ({dart}): tap the board to replace', {
       n: localEdit.slotNum,
       dart: `<b>${esc(formatEvLabel(localEdit.ev))}</b>`,
     })}</span>
+    ${localEdit.conflict ? `<span role="alert">${t('This ends the visit early. Remove later darts first.')}</span>` : ''}
     <span class="online-correct-acts">
       <button class="ghost" data-act="local-edit-miss">${t('Miss')}</button>
       <button class="ghost" data-act="local-edit-remove">${t('Remove')}</button>
-      <button class="ghost" data-act="local-edit-cancel">${t('Cancel')}</button>
+      <button class="ghost" data-act="local-edit-cancel" data-esc>${t('Cancel')}</button>
     </span>
   </div>`;
 }
@@ -542,7 +543,8 @@ function localVisitDartsFor(m, count) {
   const out = [];
   for (let idx = m.log.length - 1; idx >= 0 && out.length < count; idx--) {
     const ev = m.log[idx];
-    if (ev?.t === 'tick') continue;
+    if (ev?.t === 'tick' || ev?.t === 'nominate') continue;
+    if (idx === m.log.length - 1 && ev?.t === 'next' && gameById(m.gameId).collection === 'world-of-sports') continue;
     if (ev?.t !== 'dart' || ev.src === 'bot') break;
     out.push({ idx, ev });
   }
@@ -550,8 +552,10 @@ function localVisitDartsFor(m, count) {
   return out.length === count ? out : [];
 }
 function finishLocalEdit(prevWon, hadPull, hadHeld) {
+  const cleared = localEdit?.cleared;
   localEdit = null;
-  flash = null;
+  flash = landingWait = focus = null;
+  gameBoard.reviewedEvent = null;
   clearTurnWait();
   const game = gameById(match.gameId);
   const after = compute(match);
@@ -594,6 +598,7 @@ function finishLocalEdit(prevWon, hadPull, hadHeld) {
     if (match.opts?.career) onCareerWon(match);
   }
   renderGame();
+  if (cleared) cameraRemoval(true);
 }
 export function commitLocalBoardEdit(d) {
   if (!localEdit || localEdit.index == null || !match || isOnlineMatch(match)) return;
@@ -608,6 +613,20 @@ export function commitLocalBoardEdit(d) {
   const oldEv = match.log[idx];
   const newEv = { t: 'dart', seg: d.seg, mult: d.mult, ts: oldEv.ts ?? Date.now(), src: d.src ?? 'tap' };
   if (d.x != null && d.y != null) { newEv.x = d.x; newEv.y = d.y; }
+  // A correction can end a visit early (a strike, a missed red, a goal).
+  // Never replay later darts as the other player's throws.
+  if (gameById(match.gameId).collection === 'world-of-sports' && localEdit.darts.at(-1).idx > idx) {
+    const log = match.log.slice();
+    log[idx] = newEv;
+    for (const later of localEdit.darts) {
+      if (later.idx <= idx) continue;
+      const before = compute({ ...match, log: log.slice(0, later.idx) });
+      if (!before.turn.length || before.turnOver || before.winner != null) {
+        localEdit.conflict = true;
+        return renderGame();
+      }
+    }
+  }
   match.log[idx] = newEv;
   tracker.undone(match.id, oldEv);
   tracker.entered(match.id, newEv);
@@ -639,11 +658,18 @@ export function localGameAct(act, dataset = {}) {
     const slotNum = +dataset.slot || 1;
     const ev = match.log[idx];
     if (!ev || ev.t !== 'dart' || ev.src === 'bot') return;
-    localEdit = localEdit && localEdit.index === idx ? null : { index: idx, slotNum, ev };
+    if (localEdit?.index === idx) return localGameAct('local-edit-cancel');
+    // Remember the actual human visit even if the recap expires during the edit.
+    const count = Number(dataset.count) || slotNum + match.log.slice(idx + 1).filter(d => d.t === 'dart').length;
+    const darts = localEdit?.darts ?? localVisitDartsFor(match, count);
+    if (darts[slotNum - 1]?.ev !== ev) return;
+    localEdit = { index: idx, slotNum, ev, darts, cleared: localEdit?.cleared };
     return renderGame();
   }
   if (act === 'local-edit-cancel') {
+    const cleared = localEdit?.cleared;
     localEdit = null;
+    if (cleared) cameraRemoval(true);
     return renderGame();
   }
   if (act === 'local-edit-miss') {
@@ -658,7 +684,10 @@ export function localGameAct(act, dataset = {}) {
     }
     const prevWon = compute(match).winner != null;
     const oldEv = match.log[idx];
+    const banked = match.log.at(-1)?.t === 'next';
     match.log.splice(idx, 1);
+    // Removing a throw reopens a manually banked visit.
+    if (banked) match.log.pop();
     tracker.undone(match.id, oldEv);
     return finishLocalEdit(prevWon, false, false);
   }
@@ -1252,6 +1281,13 @@ function endReview(s) {
   return gameById(match.gameId).reviewBout?.(s);
 }
 
+export function continueSportVisit(at) {
+  if (!match || localEditing() || isOnlineMatch(match) || at !== match.log.length ||
+      !compute(match).lastVisit?.auto) return;
+  clearTurnWait();
+  endHold();
+}
+
 export function startNextEnd() {
   if (!match || !endReview(compute(match))) return;
   gameBoard.reviewedEvent = match.log.at(-1);
@@ -1421,6 +1457,12 @@ export function cameraRemoval(clear) {
   if (!clear) {
     if (dismissBounce) renderGame();
     removalNotice(t('Dart removed · Waiting for a clear board'), 'partial');
+    return;
+  }
+  // Physical removal can arrive while the scorer is choosing a replacement.
+  // Apply it once, against the corrected state, without turning the tap into a new throw.
+  if (localEditing()) {
+    localEdit.cleared = true;
     return;
   }
   awaitingClear.delete(match);
@@ -1613,7 +1655,15 @@ let held = null;  // {at: match.log.length, player, darts, total, bust, until} w
 let heldTick = 0;
 const holding = () => !!held && held.at === match?.log.length && (Date.now() < held.until || !!localEdit);
 const heldLeft = () => Math.max(1, Math.ceil((held.until - Date.now()) / 1000));
-export function endHold() { localEdit = null; held = null; onTakeout({ render: false }); flash = null; clearTimeout(flashTimer); flashTimer = 0; renderGame(); }
+export function endHold() {
+  if (localEditing()) return;
+  localEdit = held = null;
+  onTakeout({ render: false });
+  flash = landingWait = focus = null;
+  clearTimeout(flashTimer);
+  flashTimer = 0;
+  renderGame();
+}
 function holdVisit(before, after, ev) {
   held = null;
   const secs = visitHoldSecs();
@@ -1978,6 +2028,7 @@ export function finishWarmup() {
   renderGame();
 }
 export function push(ev, fromPreviousVisit = false) {
+  if (localEditing() && ev.t === 'next') return;
   if (match?.gameId === 'levelcheck' && ev.t === 'dart' && landingWait?.preview &&
       landingWait.event === match.log.at(-1) && Date.now() < landingWait.until) return;
   if (cameraWaiting() && !fromPreviousVisit && !ev._remote && ['dart', 'visit', 'next', 'bust'].includes(ev.t)) return;
@@ -2154,7 +2205,11 @@ export function push(ev, fromPreviousVisit = false) {
     if (isWin) { if (!careerCrowd) sfx.win(); }
     else if (isBust) { if (!careerCrowd) sfx.bust(); }
     else if (isTon) { if (!careerCrowd || (after.lastVisit?.player === 1 && scored < 180)) sfx.ton(scored); }
-    else if (ev.t === 'dart') sfx.dart(ev);
+    else if (ev.t === 'dart') {
+      sfx.dart(ev);
+      const cheer = !careerCrowd && sportCheer(game, before, after, ev);
+      if (cheer) sfx.cheer(cheer);
+    }
     else if (ev.t === 'visit') sfx.dart(ev.total === 0 ? { seg: 0, mult: 0 } : { seg: 20, mult: ev.total >= 60 ? 3 : 1 });
     else if (ev.t === 'next' && ev.force) sfx.dart({ seg: 0, mult: 0 });
   }
@@ -2261,7 +2316,8 @@ export function undo() {
   while (match.log.at(-1)?.src === 'bot' || match.log.at(-1)?.t === 'tick') match.log.pop();
   const gone = match.log.pop();
   while (match.log.at(-1)?.t === 'tick') match.log.pop();
-  flash = null;
+  flash = landingWait = focus = null;
+  advancedVisit = null;
   pullWait = null;
   held = null;
   localEdit = null;
@@ -2917,7 +2973,7 @@ export function renderGame() {
   const sports = game.collection === 'world-of-sports';
   const sportCard = sports && !warming;
   const sportFinish = sports && s.winner != null && !warming;
-  const summary = !arcade && statsUp(s);
+  const summary = !arcade && !localEditing() && statsUp(s);
   const isOnline = isOnlineMatch(match);
   const hasCameras = isOnline && hasCameraSeat(match.online, { localCameraActive: connected && cameraCount > 0 });
   const dartCamsOn = !warming && shouldShowDartCams({
@@ -2989,14 +3045,22 @@ export function renderGame() {
   // a dart that has just come into its slot drops in; one an Undo has given back fades back in
   const came = i => (grew || shrank) && i >= seen.turn ? (grew ? ' pop' : ' back') : '';
   const canEditOnlineSlots = isOnlineMatch(match) && connected && canOnlineUndo(match.online, myId, match.log.length) && onlineVisitDarts.length > 0;
-  const localVisitDarts = !isOnline && !warming ? localVisitDartsFor(match, inSlots.length) : [];
+  const editing = localEditing();
+  const editDarts = editing ? localEdit.darts.map(d => d.ev) : null;
+  const recapDarts = sportCard && (inlineRecap || review || sportFinish) ? shown : null;
+  const slotDarts = editDarts ?? recapDarts ?? inSlots;
+  // End Turn can append synthetic misses. These have no matching log entry.
+  const realCount = slotDarts.filter(d => !d.skipped).length;
+  const localVisitDarts = !isOnline && !warming ? localVisitDartsFor(match, realCount) : [];
   const canEditLocalSlots = localVisitDarts.length > 0;
-  const localPrevDarts = !isOnline && !warming && !held && !pulling && !inSlots.length && view.winner == null && !botUp(s) && prev && !prev.typed
+  const editAttrs = i => `data-act="local-edit-slot" data-idx="${localVisitDarts[i].idx}" data-slot="${i + 1}" data-count="${realCount}" title="${esc(t('Tap to edit dart'))}"`;
+  const localPrevDarts = !isOnline && !warming && !held && !pulling && !inSlots.length && match.log.at(-1)?.t !== 'next' && view.winner == null && !botUp(s) && prev && !prev.typed
     ? localVisitDartsFor(match, prev.darts.length) : [];
   // darts a possibly moved camera saw (knockhold.js): greyed, in the empty slots after the visit's own, to count or remove
   const knockDarts = warming || held || onHold ? [] : knockHold.list(match.id ?? match.started);
   // Keep individual shots visible as the instruction becomes a recap.
-  const splitVisit = sportCard && !sportFinish && !review;
+  const splitVisit = sportCard && ((!sportFinish && !review) || editing);
+  const reviewSlots = review && !editing && canEditLocalSlots;
   const handoff = splitVisit && same && (landingPreview || flashing || pulling || held || onHold ||
     turnWaiting() || botHolds(s) || botPullWaiting(s));
   // Only the displayed incoming visit can be deliberately ended without a dart.
@@ -3004,14 +3068,18 @@ export function renderGame() {
   const emptyVisit = splitVisit && !landingPreview && !flashing && !pulling && !held && !onHold &&
     !turnWaiting() && !view.turn.length && !view.turnOver && view.lastVisit?.auto;
   const slotStage = splitVisit && inlineRecap ? flash.stage : view;
-  const slots = [0, 1, 2].slice(0, Math.max(splitVisit && inlineRecap ? shown.length : inSlots.length, game.visitLimit?.(slotStage) ?? 3)).map(i => {
-    if (splitVisit && inlineRecap) return sportSlot(game, flash.stage, shown[i], i);
+  // The engine has already advanced. Dismiss the outgoing recap without
+  // appending a second 'next' that would skip the incoming player.
+  const carryOn = splitVisit && !isOnline && !editing && !emptyVisit && !botUp(s) &&
+    (landingPreview || flashing || pulling || held || turnWaiting()) && (landingPreview ? compute(match) : s).lastVisit?.auto;
+  const slots = [0, 1, 2].slice(0, Math.max(slotDarts.length, game.visitLimit?.(slotStage) ?? 3)).map(i => {
+    if (splitVisit && inlineRecap && !editing && !canEditLocalSlots) return sportSlot(game, flash.stage, shown[i], i);
     const k = i - inSlots.length;
-    if (!inSlots[i] && k >= 0 && knockDarts[k]) {
+    if (!slotDarts[i] && !editing && k >= 0 && knockDarts[k]) {
       return `<div class="slot knock-held"><b>${dartLabel(knockDarts[k])}</b><span class="knock-btns"><button type="button" data-act="knock-accept" data-i="${k}">${t('Count')}</button><button type="button" data-act="knock-drop" data-i="${k}">${t('Remove')}</button></span></div>`;
     }
-    if (inSlots[i]) {
-      const label = splitVisit ? game.shotLabel(view, inSlots[i], i) : t('Dart {n}', { n: i + 1 });
+    if (slotDarts[i]) {
+      const label = splitVisit && !editing ? game.shotLabel(slotStage, slotDarts[i], i) : t('Dart {n}', { n: i + 1 });
       if (canEditOnlineSlots && onlineVisitDarts[i]) {
         const logIdx = onlineVisitDarts[i].idx;
         const editing = onlineEdit?.mode === 'edit' && onlineEdit.index === logIdx;
@@ -3019,12 +3087,12 @@ export function renderGame() {
       }
       if (canEditLocalSlots && localVisitDarts[i]) {
         const logIdx = localVisitDarts[i].idx;
-        const editing = localEdit?.index === logIdx;
-        return `<button type="button" class="slot editable${editing ? ' editing' : ''}${held || onHold ? '' : came(i)}" data-act="local-edit-slot" data-idx="${logIdx}" data-slot="${i + 1}" title="${esc(t('Tap to edit dart'))}"><b>${dartLabel(inSlots[i])}</b><small>${esc(label)}</small></button>`;
+        const selected = localEdit?.index === logIdx;
+        return `<button type="button" class="slot editable${selected ? ' editing' : ''}${held || onHold ? '' : came(i)}" ${editAttrs(i)} aria-pressed="${selected}"><b>${dartLabel(slotDarts[i])}</b><small>${selected ? t('Edit') : esc(label)}</small></button>`;
       }
-      return `<div class="slot${held || onHold ? '' : came(i)}"><b>${dartLabel(inSlots[i])}</b><small>${esc(label)}</small></div>`;
+      return `<div class="slot${held || onHold ? '' : came(i)}"><b>${dartLabel(slotDarts[i])}</b><small>${esc(label)}</small></div>`;
     }
-    return `<div class="slot empty${!held && !onHold && i === view.turn.length && view.winner == null && !view.turnOver ? ' next' : ''}"><b>–</b><small>${t('Dart {n}', { n: i + 1 })}</small></div>`;
+    return `<div class="slot empty${!recapDarts && !editing && !held && !onHold && i === view.turn.length && view.winner == null && !view.turnOver ? ' next' : ''}"><b>–</b><small>${t('Dart {n}', { n: i + 1 })}</small></div>`;
   }).join('');
   // A typed visit has no single darts to list (the number pad says what it scored).
   // The last visit: who threw it and its darts, small, on the left; what it scored, large, on the right.
@@ -3143,11 +3211,12 @@ export function renderGame() {
     ? `<div class="micbar ${gameToast.bad ? 'bad' : 'ok'}" role="status">${esc(gameToast.text)}</div>`
     : micOn ? `<div class="micbar live" role="status"><i class="micdot"></i>${speech.listening() ? (pad ? t('Listening… say a score, "no score", "bust" or "undo"') : t('Listening… say a bed (e.g. "treble 20"), "miss", "bust" or "undo"')) : t('Paused while caller speaks…')}</div>` : '';
   const coHints = settings.checkouts !== false;
-  const advice = sportAdvice(game, view, sportCard && coHints && !pulling && !review && !flashing && !focus && !botUp(s));
+  const advice = sportAdvice(game, view, sportCard && !editing && coHints && !pulling && !review && !flashing && !focus && !botUp(s));
   const suggested = settings.checkoutHighlight !== false ? advice?.target : null;
   const integratedScores = sportCard && !simple && !overlay && !tv;
   const renderTray = tray => {
     if (!splitVisit) return tray;
+    if (editing) return localEditBannerHtml(true);
     if (cameraWaiting()) return `<div class="sport-tray live turn-summary"><div class="sport-action">${esc(waitTitle())}</div><div class="sport-note">${esc(waitNote())}</div></div>`;
     return turnSummary(game, slotStage, playerFlag(slotStage.current), {
       after: s, advice, recap: inlineRecap ? flash : null,
@@ -3166,7 +3235,8 @@ export function renderGame() {
   const chatSelStart = chatWasFocused ? prevChatInput.selectionStart : null;
   const chatSelEnd = chatWasFocused ? prevChatInput.selectionEnd : null;
   if (prevChatInput) onlineChatDraft = prevChatInput.value;
-  const finalCard = sportFinish && !onlineDisputed && sportFinishCard(game, s, finalDarts, grew || !!landed);
+  const finalCard = sportFinish && !editing && !onlineDisputed && sportFinishCard(game, s, finalDarts, grew || !!landed,
+    (d, i) => localVisitDarts[i] ? `<button ${editAttrs(i)}>${esc(dartLabel(d))}</button>` : `<b>${esc(dartLabel(d))}</b>`);
   const playerHtml = finalCard || splitVisit || integratedScores || review || (overlay && tv) ? '' : simple && !sportFinish ? (view.winner == null ? simpleHtml(game, view, { renderTray, tv, pad, inSlots, total, noteText, hintText, coClass, left }) : '')
       : showTvRemain ? tvRemainHtml(game, view, hintText, coClass)
       : tv ? ''
@@ -3185,6 +3255,7 @@ export function renderGame() {
   const cardSelector = '.quarter-scores, .sport-table:has(.bowl-frame), .sport-golf .sport-table, .baseball-card';
   const oldQuarters = same ? document.querySelector(cardSelector) : null;
   const oldBaseball = same && game.id === 'baseball' ? document.querySelector('.side .baseball-status') : null;
+  const priorPhase = same && sportCard && document.querySelector('.side .stage-label')?.dataset?.phase;
   document.querySelector('.side').innerHTML = `
     <div class="top"><button class="ghost" data-act="home">${t('‹ Menu')}</button>
       <span class="title">${sportIcon(game.id)}<b>${t(game.name)}</b>${routineTag} <span class="clock" title="${esc(t('Match time'))}">${clock(elapsed(match, s))}</span></span>
@@ -3195,13 +3266,13 @@ export function renderGame() {
     ${sportCard ? sportProgress(game.id, review ?? (landingPreview ? view : flash?.stage ?? view), {
       game, advice, simple: simple && !splitVisit, flashing, inlineRecap, guidanceInTray: splitVisit,
     }) : ''}
-    ${splitVisit ? `<div class="turn nototal sport-shots"${handoff ? ' data-handoff' : ''}>${slots}</div>` : ''}
-    ${finalCard || (sportFinish && !flash?.next ? banner : '')}
-    ${sportFinish && !finalCard && !flashing && finalDarts.length ? `<div class="sport-last">
+    ${splitVisit || reviewSlots ? `<div class="turn nototal sport-shots"${handoff ? ' data-handoff' : ''}>${slots}</div>` : ''}
+    ${finalCard || (sportFinish && !editing && !flash?.next ? banner : '')}
+    ${sportFinish && !editing && !finalCard && !flashing && finalDarts.length ? `<div class="sport-last">
       <span>${esc(s.players[s.throws.at(-1)?.player] ?? t('Last visit'))}</span>
       ${finalDarts.map(d => '<b>' + esc(dartLabel(d)) + '</b>').join('')}</div>` : ''}
     ${onlineBannerHtml(s)}
-    ${localEditBannerHtml()}
+    ${splitVisit && editing ? '' : localEditBannerHtml()}
     ${bounceBannerHtml()}
     ${shotClockHtml(s)}
     ${overlay && tv ? `<div class="players tv-flash">${flashHtml(view, game, shown)}</div>` : ''}
@@ -3211,7 +3282,7 @@ export function renderGame() {
     ${simple ? '' : banterHtml()}
     ${simple || tv ? '' : onlineReactionToastHtml()}
     ${!sports && (!simple || game.needsChoice?.(view)) && game.panel ? game.panel(review ?? view, isRealtimeGame(match) ? rtStatus(s) : null) : ''}
-    ${(simple && !splitVisit) || sportFinish || review ? '' : renderTray(visit)}
+    ${!splitVisit && (simple || sportFinish || review) ? '' : renderTray(visit)}
     ${!sports && !simple && game.hint && !(view.opts.teams && view.winner != null) && !showTvRemain && !inlineCardCo && !(s.players.length === 1 && game.checkoutRoute && !hintText)
       ? `<div class="hint${coClass}${hintText.length > 32 ? ' long' : ''}">${esc(hintText)}</div>` : ''}
     ${s.winner != null && match.opts?.career ? careerResultHtml(match) : ''}${s.winner != null ? earnedLine() : ''}
@@ -3222,7 +3293,7 @@ export function renderGame() {
     ${knockDarts.length ? `<div class="knock-note">${t('Camera may have moved: darts held until it reads still')}</div>` : ''}
     ${slipHtml()}
     ${sportFinish ? '' : banner}
-    ${held && !review ? `<div class="botwait visithold"><span>${t('{who} stay up for {s}s. Score wrong? Undo it now.', {
+    ${held && !review && !editing ? `<div class="botwait visithold"><span>${t('{who} stay up for {s}s. Score wrong? Undo it now.', {
       who: s.players.length > 1 ? t("{name}'s darts", { name: esc(s.players[held.player]) }) : t('Your darts'),
       s: `<b>${heldLeft()}</b>`,
     })}</span>
@@ -3234,14 +3305,14 @@ export function renderGame() {
       <button data-act="holdgo">${t('Carry on')}</button></div>` : ''}
     ${isOnlineMatch(match) && connected && !onlineEdit && canRequestCorrection(match.online, myId, match.log.length)
       ? `<div class="botwait online-correct-prompt"><span>${t('Spotted a wrong dart?')}</span><button data-act="online-correct-open">${t('Fix last visit')}</button></div>` : ''}
-    ${!isOnline && !localEdit && localPrevDarts.length > 0
+    ${!isOnline && !localEdit && !canEditLocalSlots && localPrevDarts.length > 0
       ? `<div class="botwait online-correct-prompt"><span>${t('Spotted a wrong dart?')}</span><button data-act="local-fix-open">${t('Fix last visit')}</button></div>` : ''}
-    ${turnWaiting() && !(checkingLevel && landingPreview) ? `<div class="botwait turnwait"><span>${t('{name} throws in {s}s.', { name: esc(s.players[s.current]), s: `<b>${turnWaitLeft()}</b>` })}</span></div>` : ''}
-    ${!review && botPullWaiting(s) ? `<div class="botwait"><span>${t('{name} is waiting for you to pull your darts.', {
+    ${!editing && turnWaiting() && !(checkingLevel && landingPreview) ? `<div class="botwait turnwait"><span>${t('{name} throws in {s}s.', { name: esc(s.players[s.current]), s: `<b>${turnWaitLeft()}</b>` })}</span></div>` : ''}
+    ${!editing && !review && botPullWaiting(s) ? `<div class="botwait"><span>${t('{name} is waiting for you to pull your darts.', {
       name: esc(s.players[s.current]),
     })}</span>
       <button data-act="botgo">${t('Throw now')}</button></div>`
-      : botHolds(s) ? `<div class="botwait bot-countdown"><span>${t('{name} throws in {s}s. Score wrong? Undo it now.', {
+      : !editing && botHolds(s) ? `<div class="botwait bot-countdown"><span>${t('{name} throws in {s}s. Score wrong? Undo it now.', {
       name: esc(s.players[s.current]),
       s: `<b>${botHold?.at === match.log.length ? botHoldLeft() : botHoldSecs()}</b>`,
     })}</span>
@@ -3252,7 +3323,7 @@ export function renderGame() {
     ${onlineRtcHtml(simple, tv)}
     ${tv ? '' : onlineChatHtml(s, simple, tv)}
     ${tv ? '' : onlineReactBarHtml(s, simple)}
-    <div class="actions ${pad && s.winner == null ? 'solo' : ''}">
+    <div class="actions ${pad && s.winner == null ? 'solo' : ''}" ${editing ? 'hidden' : ''}>
       ${s.winner != null && isOnlineMatch(match) ? '' : `<button data-act="undo" ${(isOnlineMatch(match) ? (!connected || !canOnlineUndo(match.online, myId, match.log.length)) : !(warming ? w.log.length : match.log.length)) ? 'disabled' : ''}>${t('Undo')}</button>`}
       ${warming
         ? `<button data-act="miss">${t('Miss')}</button><button class="primary" data-act="warmup-skip">${t('Start match')}</button>`
@@ -3273,6 +3344,7 @@ export function renderGame() {
                 : nextWarmup
                   ? `<button class="primary" data-act="warmup-next">${t('Next: {name} ›', { name: esc(t(nextWarmup.short)) })}</button>`
                   : `<button class="primary" data-act="${match.opts.practice ? 'practice-again' : 'rematch'}">${t('Play again')}</button>`}`
+          : carryOn ? `<button class="primary end" data-act="sport-continue" data-at="${match.log.length}">${t('Carry on')}</button>`
           : review ? `<button class="primary" data-act="next-end">${game.nextLabel(s)}</button>`
           : pad ? '' : `<button data-act="miss" ${botUp(s) || onlineWait(match, s) || s.chooser != null || view.turnOver ? 'disabled' : ''}>${t('Miss')}</button>
              ${checkingLevel ? '' : `<button class="${view.turnOver || (game.keep && (view.turn.length || game.canKeep?.(view))) ? 'primary ready ' : ''}end" data-act="next"${emptyVisit ? ` data-empty-visit="${match.log.length}"` : ''} ${botUp(s) || onlineWait(match, s) || s.chooser != null ? 'disabled' : ''}>${game.endTurnLabel?.(view) ?? t('End turn')}</button>`}`}
@@ -3339,6 +3411,13 @@ export function renderGame() {
     seen.bigs = now;
   }
   const fresh = grew && match.log.at(-1)?.t === 'dart';
+  if (same && sportCard && !shrank && !editing && !review) {
+    const stage = document.querySelector('.side .stage-label[data-phase]');
+    if (stage?.dataset?.phase && stage.dataset.phase !== priorPhase) stage.classList.add('stage-arrival');
+  }
+  if (fresh && game.id === 'curling' && !editing && !review) {
+    document.querySelector('.side .curl-house [data-latest]')?.classList.add('new-stone');
+  }
   if (fresh && game.id === 'football-soccer' && ['possession', 'tackle'].includes(view.plays?.at(-1))) {
     document.querySelector('.side .football-owner')?.classList.add('new-possession');
   }
@@ -3393,9 +3472,9 @@ export function renderGame() {
   const boardState = focus?.before ?? flash?.board ?? view;
   const comparison = ghosts && !warming && !held && !onHold && !focus && !review && !flashing && !newEnd && !pad
     ? ghostDarts(game.id, view, prev) : [];
-  gameBoard.ui.showDarts(focus?.darts ?? shown, sportFinish ? 8 : 5, botFlight && settings.flight !== false && !pad,
-    fresh && !pad && (!landed || !!landingPreview), comparison);
-  gameBoard.ui.showHighlights?.(s.winner == null ? (game.highlights?.(boardState) ?? []) : []);
+  gameBoard.ui.showDarts(editDarts ?? focus?.darts ?? shown, sportFinish ? 8 : 5, botFlight && settings.flight !== false && !pad,
+    !editing && fresh && !pad && (!landed || !!landingPreview), editing ? [] : comparison, editing ? localEdit.slotNum - 1 : -1);
+  gameBoard.ui.showHighlights?.(!editing && s.winner == null ? (game.highlights?.(boardState) ?? []) : []);
   const target = sportFinish ? null : game.target?.(boardState) ?? null;
   const rankingBull = checkingLevel && target?.seg === 25;
   const framing = rankingBull ? game.tvCamera(boardState)
@@ -3455,7 +3534,8 @@ export function renderGame() {
     syncTvPip(null, '');
   }
   const activeView = tvPanned && tvCam ? (gameBoard.ui.viewBox?.() ?? tvCam.viewBox) : (tvCam?.viewBox ?? null);
-  gameBoard.ui.showTarget(suggested ?? target ?? coTarget, { zoom: !!target && !tvCam && !sports && !rankingBull, viewBox: activeView ?? framing?.viewBox, glideMs: tvPeek ? 260 : tvCam?.finishing ? 520 : 340 });
+  if (editing) gameBoard.ui.showTarget(null, { zoom: false });
+  else gameBoard.ui.showTarget(suggested ?? target ?? coTarget, { zoom: !!target && !tvCam && !sports && !rankingBull, viewBox: activeView ?? framing?.viewBox, glideMs: tvPeek ? 260 : tvCam?.finishing ? 520 : 340 });
   refreshStatus();
   rtc?.attachVideos?.($app);
   rtc?.syncSpeakingDom?.($app);

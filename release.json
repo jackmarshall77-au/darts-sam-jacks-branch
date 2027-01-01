@@ -1,6 +1,10 @@
 {
   "version": "2.12",
   "unreleased": [
+    "World of Sports highlights halfway, closing stages and final rounds. With sound effects on, the crowd celebrates key plays across all ten sports.",
+    "Bowling now caps pinfall by default, so hitting more pins than remain clears the frame. Turn off Cap pinfall for exact scoring.",
+    "Curling stones slide into the house. Snooker lets you choose any highlighted red or colour, and Baseball explains outer bull hits.",
+    "In local World of Sports games, tap a dart during the recap or on the final scorecard to correct it. The selected score and board marker are highlighted.",
     "Turning off sharing now stops the background worker from picking up more games during its current round. An upload already in progress may finish.",
     "Balance game uses your 501 history or a short Quick Ranking drill to match bot levels and arrange evenly matched teams in World of Sports.",
     "Video replay keeps Save video and Back to game in view, even in a short window. After you request a download, the replay shows the filename to look for in your browser’s downloads.",

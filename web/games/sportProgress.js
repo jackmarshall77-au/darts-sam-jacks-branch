@@ -72,7 +72,7 @@ function marginText(id, s, n) {
   return tp(n, '{n} point', '{n} points');
 }
 
-export function sportFinishCard(game, s, darts, animate) {
+export function sportFinishCard(game, s, darts, animate, renderDart) {
   const rows = standings(game, s);
   const winner = rows.find(r => r.won);
   const title = game.id === 'aussie-rules' ? t('Final siren') : game.id === 'baseball' ? t('Ballgame over')
@@ -94,7 +94,7 @@ export function sportFinishCard(game, s, darts, animate) {
     <strong>${esc(title)}</strong>
     <div class="sport-result">${esc(result)}</div>
     ${scores.length ? '<b>' + scores.map(esc).join(' – ') + '</b>' : ''}
-    ${darts.length ? `<div class="sport-last"><span>${esc(last)}</span>${darts.map(d => '<b>' + esc(dartLabel(d)) + '</b>').join('')}</div>` : ''}
+    ${darts.length ? `<div class="sport-last"><span>${esc(last)}</span>${darts.map(renderDart || (d => '<b>' + esc(dartLabel(d)) + '</b>')).join('')}</div>` : ''}
   </div>`;
 }
 
@@ -111,6 +111,55 @@ function finishReason(id, s) {
   if (id === 'baseball' && s.handoff?.inning === (s.opts.innings ?? 9) + 2)
     return t('Two extra innings complete');
   return '';
+}
+
+// React to the dart once, never to a re-render or a visit recap.
+export function sportCheer(game, before, after, dart) {
+  if (game.collection !== 'world-of-sports' || after.winner != null || after.throws.length <= before.throws.length) return null;
+  switch (game.id) {
+    case 'football-soccer': {
+      const play = after.plays.at(-1);
+      return play === 'goal' ? 'medium' : play === 'tackle' ? 'small' : null;
+    }
+    case 'baseball': return after.plays.at(-1)?.hit === 4 ? 'medium' : null;
+    case 'bowling': {
+      const roll = after.shots.at(-1);
+      return roll?.cleared ? (roll.down === 10 ? 'medium' : 'small') : null;
+    }
+    case 'golf': return dart.mult === 2 && dart.seg === before.course[before.round - 1] ? 'medium' : null;
+    case 'aussie-rules': {
+      const p = before.current, q = before.round - 1;
+      return after.qGoals[p][q] > before.qGoals[p][q] ? 'small' : null;
+    }
+    case 'curling': {
+      const completed = after.endScores.length > before.endScores.length;
+      if (completed && Math.max(...after.endScores.at(-1)) >= 3) return 'medium';
+      if (!before.opts.takeout) return null;
+      const removed = rows => rows.flat().filter(stone => stone.removed).length;
+      return removed(completed ? after.lastHouse : after.stones) > removed(before.stones) ? 'small' : null;
+    }
+    case 'english-cricket': {
+      const shot = after.shots.at(-1);
+      if (shot.batting) {
+        const p = before.batter;
+        return after.runs[p] - before.runs[p] >= 100 ? 'medium' : null;
+      }
+      return shot.wickets === 2 ? 'medium' : shot.wickets === 1 ? 'small' : null;
+    }
+    case 'snooker': {
+      const pot = after.pots.at(-1);
+      if (!(pot > 0)) return null;
+      if ([50, 100].some(n => before.breakScore < n && before.breakScore + pot >= n)) return 'medium';
+      return pot === 7 ? 'small' : null;
+    }
+    case 'petanque': {
+      if (before.turn.length !== 2) return null;
+      const scoring = before.current === before.lead ? before.turn.slice(1) : before.turn;
+      return [...scoring, dart].every(d => d.mult && d.seg === before.jack) ? 'medium' : null;
+    }
+    // Sumo ring-outs already trigger the bout or match win sound in push().
+    default: return null;
+  }
 }
 
 export function sportOutcome(game, before, after) {
@@ -205,7 +254,7 @@ function stage(id, s, advice, guidanceInTray) {
       const limit = o.wickets ?? 10;
       const over = Math.min(o.playLimit, Math.floor(s.inningsVisits / 2) + 1);
       const position = o.cricketFormat && o.playLimit && !done ? esc(t('Over {n}', { n: over })) + ' / ' + o.playLimit : '';
-      return { n: s.innings, total: o.batTwice ? 4 : 2, position, title: t('Innings {n}', { n: s.innings }),
+      return { n: s.innings, total: o.batTwice ? 4 : 2, position, title: t('Innings {n}', { n: s.innings }), final: t('Final innings'),
         detail: o.cricketFormat ? tp(limit - s.wickets, '{n} wicket left', '{n} wickets left')
           : t('{n}/{limit} wickets', { n: s.wickets, limit }) };
     }
@@ -218,7 +267,7 @@ function stage(id, s, advice, guidanceInTray) {
       const extra = t('Extra inning {n}', { n: inning }) + (o.playLimit ? ' / ' + (total + 2) : '');
       const visit = !pending && o.playLimit && o.halfInning !== 'darts' && !(o.tie === 'bull' && inning > total);
       return { card: lineScore(s), n: inning, total, position: visit ? esc(t('Visit {n}', { n: s.halfVisits + 1 })) + ' / ' + o.playLimit : '',
-        title: inning > total ? extra
+        final: t('Final inning'), title: inning > total ? extra
         : t('Inning {n} of {total}', { n: inning, total }), numbered: true,
         detail: top ? t('Top half') : t('Bottom half') };
     }
@@ -297,6 +346,14 @@ export function sportInstruction(game, s, advice) {
   return `<div class="sport-action">${esc(action)}</div>${note ? `<div class="sport-note">${esc(note)}</div>` : ''}`;
 }
 
+// Only scheduled stages have a predictable midpoint. Best-of series and
+// safety limits can finish early, so only flag their deciding stage.
+function milestone({ n, total, series }) {
+  if (!series && total >= 4 && n === Math.ceil(total / 2)) return t('Halfway');
+  if (!series && total >= 6 && n === Math.ceil(total * .75)) return t('Closing stages');
+  return '';
+}
+
 export function sportProgress(id, s, { game, simple = false, flashing = false, inlineRecap = false, guidanceInTray = false, advice = null } = {}) {
   const info = stage(id, s, advice, guidanceInTray);
   if (!info) return '';
@@ -308,12 +365,14 @@ export function sportProgress(id, s, { game, simple = false, flashing = false, i
     : series ? title + ' · ' + t('Best of {n}', { n: total }) : title + ' / ' + total;
   const count = s.opts?.playLimit;
   let position = info.position;
+  let lastRound = false;
   if (count && !done && !position) {
     const round = id === 'football-soccer' ? Math.floor(s.throws.length / 6) + 1
       : id === 'english-cricket' ? Math.floor(s.inningsVisits / 2) + 1
       : id === 'snooker' ? Math.floor(s.frameTurns / 2) + 1
       : id === 'petanque' ? s.round : null;
-    if (round != null) position = round === count ? esc(t('Final round')) + ' · ' + count + '/' + count
+    lastRound = round != null && round === count;
+    if (round != null) position = lastRound ? esc(t('Final round')) + ' · ' + count + '/' + count
       : esc(t('Round {n}', { n: round })) + ' / ' + count;
   }
   const columns = game && (!simple || done) && (id === 'snooker' ||
@@ -328,8 +387,15 @@ export function sportProgress(id, s, { game, simple = false, flashing = false, i
   const panel = (show || showCard || keepPanel) && !placingJack && (!simple || done || id === 'golf' || id === 'baseball' || id === 'english-cricket' || game?.needsChoice?.(s) || s.reviewing)
     && (!done || showCard || id === 'curling' || id === 'snooker' || s.fanny)
     ? game?.panel?.(s) ?? '' : '';
+  const cue = done || lastRound ? '' : milestone(info);
+  const phase = done ? '' : lastRound ? 'limit' : last ? 'final' : cue ? 'stage-' + n : '';
+  const heading = id === 'petanque' && position ? position : esc(label);
+  const secondary = position && id !== 'petanque' ? `<b>${position}</b>` : '';
+  const status = done ? (!flashing && finishReason(id, s)) || t('Match over') : detail;
   return `<div class="sport-progress sport-${id}${last ? ' final-stage' : ''}">
-    <div class="stage-label"><strong>${id === 'petanque' && position ? position : esc(label)}</strong>${position && id !== 'petanque' ? `<b>${position}</b>` : ''}<span>${esc(done ? (!flashing && finishReason(id, s)) || t('Match over') : detail)}</span></div>
+    <div class="stage-label"${phase ? ` data-phase="${phase}"` : ''}>
+      <strong>${heading}</strong>${cue ? `<em>${esc(cue)}</em>` : ''}${secondary}<span>${esc(status)}</span>
+    </div>
     ${progress}${panel}${show && !guidanceInTray ? sportInstruction(game, s, advice) : ''}
     ${show ? lastOutcome(id, s) : ''}</div>`;
 }
